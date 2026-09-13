@@ -4,6 +4,7 @@ import { BinaryManager } from './binaryManager';
 import { DownloadEngine } from './downloader';
 import { AppStore } from './store';
 import { ZipManager } from './zipManager';
+import { startRendererServer } from './rendererServer';
 import { DownloadRequest, AppSettings, SearchFilterOptions, CreateZipRequest } from '../shared/types';
 
 let mainWindow: BrowserWindow | null = null;
@@ -13,6 +14,10 @@ const downloadEngine = new DownloadEngine(binaryManager, store);
 const zipManager = new ZipManager();
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
+
+// Base URL of the local renderer server in packaged builds; see rendererServer.ts
+// for why the UI is served over HTTP rather than loaded from disk.
+let rendererBaseUrl: string | null = null;
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -46,7 +51,11 @@ function createWindow() {
   if (isDev && process.env.VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
     // mainWindow.webContents.openDevTools();
+  } else if (rendererBaseUrl) {
+    mainWindow.loadURL(rendererBaseUrl);
   } else {
+    // The local server failed to start; the UI still works from disk, only the
+    // YouTube preview embed is unavailable (it requires a real page origin).
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
   }
 
@@ -68,6 +77,17 @@ if (!gotTheLock) {
   });
 
   app.whenReady().then(async () => {
+    // Serve the renderer over loopback HTTP so the window has a real origin,
+    // which YouTube's embedded player requires (a file:// page fails with
+    // "Video player configuration error - Error 153").
+    if (!isDev || !process.env.VITE_DEV_SERVER_URL) {
+      try {
+        rendererBaseUrl = await startRendererServer(path.join(__dirname, '../renderer'));
+      } catch (err) {
+        console.error('Renderer server failed to start, falling back to file://', err);
+      }
+    }
+
     createWindow();
 
     // Auto-check binary in background

@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Eye,
+  AlertCircle,
 } from 'lucide-react';
 
 export type QuickQuality = 'best' | '2160p' | '1440p' | '1080p' | '720p' | '480p' | '360p';
@@ -75,6 +76,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const [quality, setQuality] = useState<QuickQuality>(defaultQuality);
   const [audioFormat, setAudioFormat] = useState<QuickAudioFormat>(defaultAudioFormat);
   const [showOptions, setShowOptions] = useState(false);
+  const [embedBlocked, setEmbedBlocked] = useState(false);
   const closeRef = useRef<HTMLButtonElement | null>(null);
 
   // Keyboard: Esc closes, arrows move through the result list.
@@ -94,6 +96,11 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose, onNavigate, index, total]);
 
+  // A new video gets a fresh attempt at the embed.
+  useEffect(() => {
+    setEmbedBlocked(false);
+  }, [item.id]);
+
   // Prevent the page behind the overlay from scrolling.
   useEffect(() => {
     const previous = document.body.style.overflow;
@@ -104,7 +111,27 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   }, []);
 
   const views = formatViews(item.viewCount);
-  const embedSrc = `https://www.youtube-nocookie.com/embed/${item.id}?autoplay=1&rel=0&modestbranding=1`;
+
+  // The embed only loads on a page with a real origin. In a packaged build the
+  // window is served over loopback HTTP for exactly this reason; if the app is
+  // ever opened from file:// the origin is the opaque string "null" and YouTube
+  // answers with "Video player configuration error - Error 153", so detect that
+  // up front and show our own fallback rather than YouTube's error screen.
+  const pageOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const hasRealOrigin = /^https?:\/\//.test(pageOrigin);
+
+  const embedSrc = React.useMemo(() => {
+    const params = new URLSearchParams({
+      autoplay: '1',
+      rel: '0',
+      modestbranding: '1',
+      playsinline: '1',
+      // Lets YouTube validate the embedder instead of rejecting an unknown one.
+      enablejsapi: '1',
+    });
+    if (hasRealOrigin) params.set('origin', pageOrigin);
+    return `https://www.youtube-nocookie.com/embed/${item.id}?${params.toString()}`;
+  }, [item.id, hasRealOrigin, pageOrigin]);
 
   return (
     <div
@@ -146,13 +173,36 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         </div>
 
         <div className="player-frame">
-          <iframe
-            key={item.id}
-            src={embedSrc}
-            title={item.title}
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-            allowFullScreen
-          />
+          {hasRealOrigin && !embedBlocked ? (
+            <iframe
+              key={item.id}
+              src={embedSrc}
+              title={item.title}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              referrerPolicy="strict-origin-when-cross-origin"
+              allowFullScreen
+              onError={() => setEmbedBlocked(true)}
+            />
+          ) : (
+            // Shown only if the page has no usable origin, which YouTube's
+            // player refuses to load into. The thumbnail keeps the preview
+            // useful and the button opens the video in the user's browser.
+            <div className="player-fallback">
+              <img src={item.thumbnail} alt="" className="player-fallback-thumb" />
+              <div className="player-fallback-body">
+                <AlertCircle size={26} color="var(--warning)" />
+                <h4>In-app playback unavailable</h4>
+                <p>
+                  YouTube blocks its player on pages without a web origin. You can still watch this
+                  video in your browser, or download it directly below.
+                </p>
+                <button className="player-secondary-btn" onClick={() => onOpenExternal(item.url)}>
+                  <ExternalLink size={15} />
+                  <span>Watch on YouTube</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {total > 1 && (
             <>
