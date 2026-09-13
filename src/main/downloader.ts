@@ -30,6 +30,40 @@ function formatDuration(seconds: number): string {
   return `${pad(mins)}:${pad(secs)}`;
 }
 
+/**
+ * True for channel results, which YouTube mixes into search pages. They have no
+ * video to preview and nothing to download, so they are filtered out.
+ */
+function isChannelEntry(e: any): boolean {
+  if (!e) return true;
+  if (e._type === 'channel') return true;
+  if (typeof e.url === 'string' && (e.url.includes('/channel/') || e.url.includes('/@'))) return true;
+  // Channel ids are the 24-character "UC…" form; video ids are 11 characters.
+  if (typeof e.id === 'string' && /^UC[\w-]{22}$/.test(e.id)) return true;
+  return false;
+}
+
+/**
+ * Extracts the suggestion strings from YouTube's JSONP autocomplete response.
+ * Shape: window.google.ac.h(["query", [["suggestion", 0, [...]], ...], {...}])
+ */
+function parseSuggestPayload(text: string): string[] {
+  const start = text.indexOf('(');
+  const end = text.lastIndexOf(')');
+  if (start === -1 || end === -1 || end <= start) return [];
+
+  try {
+    const payload = JSON.parse(text.slice(start + 1, end));
+    const entries = Array.isArray(payload?.[1]) ? payload[1] : [];
+    return entries
+      .map((entry: any) => (Array.isArray(entry) ? entry[0] : entry))
+      .filter((term: any): term is string => typeof term === 'string' && term.length > 0)
+      .slice(0, 10);
+  } catch {
+    return [];
+  }
+}
+
 function formatBytes(bytes?: number): string {
   if (!bytes || bytes <= 0) return 'Unknown size';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -60,6 +94,36 @@ export class DownloadEngine extends EventEmitter {
     const configured = this.store.getSettings().maxConcurrentDownloads;
     if (typeof configured === 'number' && !isNaN(configured)) {
       this.maxConcurrent = Math.min(Math.max(Math.floor(configured), 1), 5);
+    }
+  }
+
+  /**
+   * Autocomplete terms from YouTube's public suggestion endpoint.
+   *
+   * The endpoint answers with a JSONP payload (`window.google.ac.h([...])`), so
+   * the array is sliced out of the wrapper rather than parsed as plain JSON.
+   * Suggestions are a convenience: any failure resolves to an empty list so the
+   * search box never blocks on them.
+   */
+  public async fetchSuggestions(query: string): Promise<string[]> {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+
+    const endpoint =
+      'https://suggestqueries-clients6.youtube.com/complete/search' +
+      `?client=youtube&ds=yt&hl=en&q=${encodeURIComponent(trimmed)}`;
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 4000);
+      const res = await fetch(endpoint, { signal: controller.signal });
+      clearTimeout(timeout);
+      if (!res.ok) return [];
+
+      const text = await res.text();
+      return parseSuggestPayload(text);
+    } catch {
+      return [];
     }
   }
 
@@ -122,7 +186,10 @@ export class DownloadEngine extends EventEmitter {
 
         try {
           const raw = JSON.parse(stdout);
-          const entries: any[] = raw.entries || [];
+          // Search pages mix in channel entries, which are neither playable nor
+          // downloadable — drop them so every card is something the user can act on.
+          const rawEntries: any[] = raw.entries || [];
+          const entries: any[] = rawEntries.filter((e: any) => !isChannelEntry(e));
           const results: SearchResultItem[] = entries.map((e) => {
             const isPlaylist =
               options.filterType === 'playlist' ||
@@ -136,6 +203,7 @@ export class DownloadEngine extends EventEmitter {
               title: e.title || 'Untitled',
               uploader: e.uploader || e.channel || 'YouTube Creator',
               durationFormatted: isPlaylist ? 'Playlist' : formatDuration(e.duration || 0),
+              duration: typeof e.duration === 'number' ? e.duration : undefined,
               thumbnail: e.thumbnails?.[0]?.url || (e.id ? `https://i.ytimg.com/vi/${e.id}/mqdefault.jpg` : ''),
               viewCount: e.view_count,
               isPlaylist,
@@ -145,7 +213,9 @@ export class DownloadEngine extends EventEmitter {
 
           resolve({
             results,
-            hasMore: entries.length >= pageSize,
+            // Based on the unfiltered page so removing a channel entry never
+            // cuts pagination short.
+            hasMore: rawEntries.length >= pageSize,
             page,
           });
         } catch (err: any) {

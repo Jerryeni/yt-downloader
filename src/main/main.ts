@@ -126,6 +126,15 @@ ipcMain.handle('search-youtube', async (_event, options: SearchFilterOptions) =>
   }
 });
 
+ipcMain.handle('search-suggestions', async (_event, query: string) => {
+  // Suggestions are best-effort; never surface a failure to the search box.
+  try {
+    return await downloadEngine.fetchSuggestions(query);
+  } catch {
+    return [];
+  }
+});
+
 ipcMain.handle('extract-playlist', async (_event, url: string) => {
   try {
     return await downloadEngine.extractPlaylist(url);

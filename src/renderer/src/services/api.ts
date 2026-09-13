@@ -72,6 +72,24 @@ export const clientService = {
     };
   },
 
+  /** Autocomplete terms for the search box. Always resolves; never throws. */
+  async searchSuggestions(query: string): Promise<string[]> {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+
+    try {
+      if (isElectron) {
+        return await window.electronAPI.searchSuggestions(trimmed);
+      }
+      const res = await fetch(`/api/suggest?q=${encodeURIComponent(trimmed)}`);
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data.suggestions) ? data.suggestions : [];
+    } catch {
+      return [];
+    }
+  },
+
   async analyzeUrl(url: string): Promise<{ isPlaylist: boolean; metadata?: VideoMetadata; playlist?: PlaylistMetadata }> {
     if (isElectron) {
       const isPlaylist = url.includes('list=') && !url.includes('watch?v=');

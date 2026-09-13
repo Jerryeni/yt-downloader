@@ -56,6 +56,65 @@ function formatDuration(seconds: number): string {
   return `${pad(mins)}:${pad(secs)}`;
 }
 
+/**
+ * True for channel results, which YouTube mixes into search pages. They have no
+ * video to preview and nothing to download, so they are filtered out.
+ */
+function isChannelEntry(e: any): boolean {
+  if (!e) return true;
+  if (e._type === 'channel') return true;
+  if (typeof e.url === 'string' && (e.url.includes('/channel/') || e.url.includes('/@'))) return true;
+  // Channel ids are the 24-character "UC…" form; video ids are 11 characters.
+  if (typeof e.id === 'string' && /^UC[\w-]{22}$/.test(e.id)) return true;
+  return false;
+}
+
+/**
+ * Extracts suggestion strings from YouTube's JSONP autocomplete response.
+ * Shape: window.google.ac.h(["query", [["suggestion", 0, [...]], ...], {...}])
+ */
+function parseSuggestPayload(text: string): string[] {
+  const start = text.indexOf('(');
+  const end = text.lastIndexOf(')');
+  if (start === -1 || end === -1 || end <= start) return [];
+
+  try {
+    const payload = JSON.parse(text.slice(start + 1, end));
+    const entries = Array.isArray(payload?.[1]) ? payload[1] : [];
+    return entries
+      .map((entry: any) => (Array.isArray(entry) ? entry[0] : entry))
+      .filter((term: any): term is string => typeof term === 'string' && term.length > 0)
+      .slice(0, 10);
+  } catch {
+    return [];
+  }
+}
+
+// Search autocomplete. Proxied through the server because the YouTube suggest
+// endpoint does not send CORS headers the browser will accept.
+app.get('/api/suggest', async (req, res) => {
+  const query = ((req.query.q as string) || '').trim();
+  if (!query) return res.json({ suggestions: [] });
+
+  const endpoint =
+    'https://suggestqueries-clients6.youtube.com/complete/search' +
+    `?client=youtube&ds=yt&hl=en&q=${encodeURIComponent(query)}`;
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4000);
+    const upstream = await fetch(endpoint, { signal: controller.signal });
+    clearTimeout(timeout);
+
+    if (!upstream.ok) return res.json({ suggestions: [] });
+    const text = await upstream.text();
+    res.json({ suggestions: parseSuggestPayload(text) });
+  } catch {
+    // Suggestions are a convenience; degrade quietly rather than erroring.
+    res.json({ suggestions: [] });
+  }
+});
+
 // In-App Search Endpoint with Filters and Pagination
 app.get('/api/search', async (req, res) => {
   const query = (req.query.q as string || '').trim();
@@ -118,7 +177,9 @@ app.get('/api/search', async (req, res) => {
 
       try {
         const raw = JSON.parse(stdout);
-        const entries: any[] = raw.entries || [];
+        // Drop channel entries: nothing to preview or download.
+        const rawEntries: any[] = raw.entries || [];
+        const entries: any[] = rawEntries.filter((e: any) => !isChannelEntry(e));
         const results = entries.map((e: any) => {
           const isPlaylist =
             filterType === 'playlist' ||
@@ -132,6 +193,7 @@ app.get('/api/search', async (req, res) => {
             title: e.title || 'Untitled',
             uploader: e.uploader || e.channel || 'YouTube Creator',
             durationFormatted: isPlaylist ? 'Playlist' : formatDuration(e.duration || 0),
+            duration: typeof e.duration === 'number' ? e.duration : undefined,
             thumbnail: e.thumbnails?.[0]?.url || (e.id ? `https://i.ytimg.com/vi/${e.id}/mqdefault.jpg` : ''),
             viewCount: e.view_count,
             isPlaylist,
@@ -141,7 +203,9 @@ app.get('/api/search', async (req, res) => {
 
         res.json({
           results,
-          hasMore: entries.length >= pageSize,
+          // Based on the unfiltered page so removing a channel entry never
+          // cuts pagination short.
+          hasMore: rawEntries.length >= pageSize,
           page,
         });
       } catch (err: any) {

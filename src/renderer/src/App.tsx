@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   VideoMetadata,
   DownloadProgress,
@@ -15,14 +15,16 @@ import { Navbar } from './components/Navbar';
 import { UrlInput } from './components/UrlInput';
 import { VideoPreview } from './components/VideoPreview';
 import { SearchResults } from './components/SearchResults';
+import { VideoPlayerModal, QuickQuality, QuickAudioFormat } from './components/VideoPlayerModal';
 import { PlaylistView } from './components/PlaylistView';
 import { DownloadQueue } from './components/DownloadQueue';
 import { BatchDownloader } from './components/BatchDownloader';
 import { HistoryList } from './components/HistoryList';
 import { SettingsModal } from './components/SettingsModal';
 import { BatchZipModal } from './components/BatchZipModal';
+import { useSearchState } from './hooks/useSearchState';
 import { formatProperFileName } from './utils/sanitize';
-import { CheckCircle2, AlertCircle, Info, Sparkles, Loader2 } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Info, Sparkles, Loader2, ArrowLeft } from 'lucide-react';
 
 interface Toast {
   id: string;
@@ -44,6 +46,11 @@ export const App: React.FC = () => {
   const [isUpdatingBinary, setIsUpdatingBinary] = useState<boolean>(false);
   const [isInstallingFfmpeg, setIsInstallingFfmpeg] = useState<boolean>(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  // Index into the retained search results, or null when no preview is open.
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  // Set when the downloader was opened from a search result, so the user can
+  // step back to exactly the results they left.
+  const [cameFromSearch, setCameFromSearch] = useState<boolean>(false);
   const [batchZipPrompt, setBatchZipPrompt] = useState<{
     isOpen: boolean;
     batchTitle: string;
@@ -81,6 +88,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+
+  // The search session lives here rather than inside SearchResults so that
+  // switching tabs (or restarting the app) never discards the user's query,
+  // filters, loaded pages or scroll position.
+  const search = useSearchState(useCallback((opts) => clientService.searchYouTube(opts), []));
 
   const showToast = (message: string, type: 'info' | 'success' | 'error' = 'info') => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -230,12 +242,19 @@ export const App: React.FC = () => {
     }
   };
 
-  // Start Download
-  const handleStartDownload = async (req: DownloadRequest) => {
+  // Start Download.
+  // `stayOnTab` keeps searching uninterrupted when downloads are fired off from
+  // a search card — the queue badge is enough feedback there.
+  const handleStartDownload = async (
+    req: DownloadRequest,
+    opts?: { stayOnTab?: boolean; silent?: boolean }
+  ) => {
     try {
       await clientService.startDownload(req);
-      showToast(`Started: ${req.title}`, 'info');
-      if (isElectron) {
+      if (!opts?.silent) {
+        showToast(`Started: ${req.title}`, 'info');
+      }
+      if (isElectron && !opts?.stayOnTab) {
         setActiveTab('queue');
       }
     } catch (err: any) {
@@ -257,19 +276,65 @@ export const App: React.FC = () => {
       });
     }
     for (const req of requests) {
-      handleStartDownload(req);
+      handleStartDownload(req, { stayOnTab: true, silent: true });
     }
   };
 
-  // In-App Search Video Selection
-  const handleSelectSearchedVideo = (videoUrl: string) => {
-    setUrl(videoUrl);
-    setActiveTab('single');
-    handleAnalyze(videoUrl);
+  const handleFetchSuggestions = useCallback(
+    (q: string) => clientService.searchSuggestions(q),
+    []
+  );
+
+  const handleOpenExternal = (targetUrl: string) => {
+    window.open(targetUrl, '_blank', 'noopener,noreferrer');
   };
 
-  // In-App Quick Download from Search
-  const handleQuickDownload = (item: SearchResultItem, formatType: 'video' | 'audio') => {
+  // Open a search result in the full downloader (all formats, subtitles, art).
+  const handleOpenInDownloader = (item: SearchResultItem) => {
+    setPreviewIndex(null);
+    setUrl(item.url);
+    setCameFromSearch(true);
+    setActiveTab('single');
+    handleAnalyze(item.url);
+  };
+
+  // Return to the retained search results from the downloader.
+  const handleBackToSearch = () => {
+    setCameFromSearch(false);
+    setActiveTab('search');
+  };
+
+  const handlePreviewItem = (item: SearchResultItem) => {
+    const idx = search.results.findIndex(
+      (r) => r.id === item.id && !!r.isPlaylist === !!item.isPlaylist
+    );
+    setPreviewIndex(idx >= 0 ? idx : null);
+  };
+
+  // Step through results without leaving the player, skipping playlists since
+  // they have no embeddable video.
+  const handlePreviewNavigate = (direction: -1 | 1) => {
+    setPreviewIndex((current) => {
+      if (current === null) return current;
+      let next = current + direction;
+      while (next >= 0 && next < search.results.length && search.results[next].isPlaylist) {
+        next += direction;
+      }
+      if (next < 0 || next >= search.results.length) return current;
+      return next;
+    });
+  };
+
+  // Quick download straight from a search card or the preview player.
+  const handleQuickDownload = (
+    item: SearchResultItem,
+    formatType: 'video' | 'audio',
+    quality?: string
+  ) => {
+    const audioFormat = (formatType === 'audio'
+      ? quality || settings.preferredAudioFormat || 'mp3'
+      : settings.preferredAudioFormat || 'mp3') as 'mp3' | 'm4a' | 'flac' | 'wav';
+
     const req: DownloadRequest = {
       id: `${item.id}-${Date.now()}`,
       url: item.url,
@@ -277,12 +342,20 @@ export const App: React.FC = () => {
       thumbnail: item.thumbnail,
       channel: item.uploader,
       formatType,
-      quality: formatType === 'audio' ? 'mp3' : '1080p',
-      audioFormat: 'mp3',
+      quality:
+        formatType === 'audio'
+          ? audioFormat
+          : quality || settings.preferredVideoQuality || '1080p',
+      audioFormat,
       outputPath: settings.downloadFolder,
-      embedThumbnail: true,
+      embedThumbnail: settings.embedThumbnailDefault,
     };
-    handleStartDownload(req);
+
+    handleStartDownload(req, { stayOnTab: true, silent: true });
+    showToast(
+      `Queued ${formatType === 'audio' ? audioFormat.toUpperCase() : req.quality}: ${item.title}`,
+      'success'
+    );
   };
 
   // Cancel Download
@@ -447,6 +520,15 @@ export const App: React.FC = () => {
       <main className="main-view">
         {activeTab === 'single' && (
           <>
+            {cameFromSearch && (
+              <button className="back-to-search" onClick={handleBackToSearch}>
+                <ArrowLeft size={15} />
+                <span>
+                  Back to results{search.lastExecutedQuery ? ` for "${search.lastExecutedQuery}"` : ''}
+                </span>
+              </button>
+            )}
+
             <UrlInput
               url={url}
               setUrl={setUrl}
@@ -544,10 +626,13 @@ export const App: React.FC = () => {
 
         {activeTab === 'search' && (
           <SearchResults
-            onSelectVideo={handleSelectSearchedVideo}
-            onSelectPlaylist={handleSelectSearchedVideo}
+            search={search}
+            onFetchSuggestions={handleFetchSuggestions}
+            onPreview={handlePreviewItem}
+            onOpenInDownloader={handleOpenInDownloader}
             onQuickDownload={handleQuickDownload}
-            onPerformSearch={(opts) => clientService.searchYouTube(opts)}
+            defaultQuality={(settings.preferredVideoQuality || '1080p') as QuickQuality}
+            defaultAudioFormat={(settings.preferredAudioFormat || 'mp3') as QuickAudioFormat}
           />
         )}
 
@@ -585,6 +670,22 @@ export const App: React.FC = () => {
           />
         )}
       </main>
+
+      {/* Watch-before-download preview player */}
+      {previewIndex !== null && search.results[previewIndex] && (
+        <VideoPlayerModal
+          item={search.results[previewIndex]}
+          index={previewIndex}
+          total={search.results.length}
+          onNavigate={handlePreviewNavigate}
+          onClose={() => setPreviewIndex(null)}
+          onQuickDownload={handleQuickDownload}
+          onOpenInDownloader={handleOpenInDownloader}
+          onOpenExternal={handleOpenExternal}
+          defaultQuality={(settings.preferredVideoQuality || '1080p') as QuickQuality}
+          defaultAudioFormat={(settings.preferredAudioFormat || 'mp3') as QuickAudioFormat}
+        />
+      )}
 
       {/* Batch Completion ZIP Modal */}
       {batchZipPrompt && (

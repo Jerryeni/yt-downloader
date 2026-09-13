@@ -46,3 +46,8 @@ Thumbs.db
 
 # Binaries downloaded at runtime
 bin/
+
+# Local environment secrets
+.env
+.env.*
+!.env.example

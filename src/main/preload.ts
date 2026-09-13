@@ -12,6 +12,7 @@ import {
 const api: ElectronAPI = {
   analyzeUrl: (url: string) => ipcRenderer.invoke('analyze-url', url),
   searchYouTube: (options: SearchFilterOptions) => ipcRenderer.invoke('search-youtube', options),
+  searchSuggestions: (query: string) => ipcRenderer.invoke('search-suggestions', query),
   extractPlaylist: (url: string) => ipcRenderer.invoke('extract-playlist', url),
   startDownload: (request: DownloadRequest) => ipcRenderer.invoke('start-download', request),
   cancelDownload: (id: string) => ipcRenderer.invoke('cancel-download', id),

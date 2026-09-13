@@ -37,10 +37,18 @@ export interface SearchResultItem {
   title: string;
   uploader: string;
   durationFormatted: string;
+  duration?: number;
   thumbnail: string;
   viewCount?: number;
   isPlaylist?: boolean;
   itemCount?: number;
+}
+
+/** Autocomplete term returned by the YouTube suggestion endpoint. */
+export interface SearchSuggestion {
+  term: string;
+  /** 'recent' terms come from the user's own saved history, 'youtube' from the remote suggest API. */
+  source: 'recent' | 'youtube';
 }
 
 export interface SearchFilterOptions {
@@ -156,6 +164,7 @@ export interface BinaryStatus {
 export interface ElectronAPI {
   analyzeUrl: (url: string) => Promise<VideoMetadata>;
   searchYouTube: (options: SearchFilterOptions) => Promise<SearchResponse>;
+  searchSuggestions: (query: string) => Promise<string[]>;
   extractPlaylist: (url: string) => Promise<PlaylistMetadata>;
   startDownload: (request: DownloadRequest) => Promise<{ success: boolean; id: string }>;
   cancelDownload: (id: string) => Promise<boolean>;
