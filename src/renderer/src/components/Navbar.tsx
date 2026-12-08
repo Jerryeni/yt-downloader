@@ -48,7 +48,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <Tv size={18} />
           </div>
           <div className="brand-name">
-            NovaDownloader
+            Clipvo
             <span className="brand-tag">PRO</span>
           </div>
         </div>

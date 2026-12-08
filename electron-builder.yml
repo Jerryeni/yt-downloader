@@ -1,6 +1,6 @@
-appId: com.novadownloader.app
-productName: NovaDownloader
-copyright: "Copyright © 2026 NovaDownloader"
+appId: app.clipvo.desktop
+productName: Clipvo
+copyright: "Copyright © 2026 Clipvo"
 directories:
   output: release
   buildResources: build

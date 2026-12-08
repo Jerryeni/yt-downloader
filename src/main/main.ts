@@ -201,13 +201,22 @@ ipcMain.handle('select-folder', async () => {
 
 ipcMain.handle('open-folder', async (_event, folderPath?: string) => {
   const target = folderPath || store.getSettings().downloadFolder;
+  try {
+    const fs = await import('fs');
+    if (target && fs.existsSync(target) && fs.statSync(target).isFile()) {
+      shell.showItemInFolder(target);
+      return true;
+    }
+  } catch {
+    // fallback to opening folder
+  }
   await shell.openPath(target);
   return true;
 });
 
 ipcMain.handle('open-file', async (_event, filePath: string) => {
   if (filePath) {
-    await shell.showItemInFolder(filePath);
+    await shell.openPath(filePath);
     return true;
   }
   return false;

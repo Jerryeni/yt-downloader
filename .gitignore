@@ -51,3 +51,8 @@ bin/
 .env
 .env.*
 !.env.example
+
+# Production server cookies/secrets & Capacitor native build outputs
+config/
+android/
+ios/

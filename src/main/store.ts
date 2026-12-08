@@ -4,7 +4,7 @@ import fs from 'fs';
 import { AppSettings, DownloadHistoryItem } from '../shared/types';
 
 const defaultSettings: AppSettings = {
-  downloadFolder: path.join(app.getPath('downloads'), 'NovaDownloader'),
+  downloadFolder: path.join(app.getPath('downloads'), 'Clipvo'),
   maxConcurrentDownloads: 3,
   theme: 'dark',
   autoDetectClipboard: true,

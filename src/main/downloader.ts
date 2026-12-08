@@ -141,6 +141,8 @@ export class DownloadEngine extends EventEmitter {
     let searchTarget = '';
     if (options.filterType === 'playlist') {
       searchTarget = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&sp=EgIQAw%253D%253D`;
+    } else if (options.filterType === 'live') {
+      searchTarget = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&sp=EgJAAQ%253D%253D`;
     } else {
       let spParam = '';
       if (options.duration === 'short') spParam = 'EgQQARgB';
@@ -197,17 +199,24 @@ export class DownloadEngine extends EventEmitter {
               (e.url && e.url.includes('list=')) ||
               (e.id && e.id.startsWith('PL'));
 
+            const isLive =
+              options.filterType === 'live' ||
+              e.live_status === 'is_live' ||
+              e.is_live === true;
+
             return {
               id: e.id,
               url: e.url || (isPlaylist ? `https://www.youtube.com/playlist?list=${e.id}` : `https://www.youtube.com/watch?v=${e.id}`),
               title: e.title || 'Untitled',
               uploader: e.uploader || e.channel || 'YouTube Creator',
-              durationFormatted: isPlaylist ? 'Playlist' : formatDuration(e.duration || 0),
+              durationFormatted: isLive ? 'LIVE' : isPlaylist ? 'Playlist' : formatDuration(e.duration || 0),
               duration: typeof e.duration === 'number' ? e.duration : undefined,
               thumbnail: e.thumbnails?.[0]?.url || (e.id ? `https://i.ytimg.com/vi/${e.id}/mqdefault.jpg` : ''),
               viewCount: e.view_count,
               isPlaylist,
-              itemCount: e.playlist_count || (isPlaylist ? undefined : undefined),
+              isLive,
+              platform: 'youtube',
+              itemCount: e.playlist_count || undefined,
             };
           });
 
@@ -296,10 +305,9 @@ export class DownloadEngine extends EventEmitter {
         '--no-warnings',
         '--no-playlist',
         '--skip-download',
-        '--extractor-args',
-        'youtube:player_client=android,web',
         '--js-runtimes',
-        'node',
+        `node:${process.execPath}`,
+        '--',
         url,
       ];
 
@@ -569,7 +577,7 @@ export class DownloadEngine extends EventEmitter {
       rawError.includes('You have requested merging of multiple formats but ffmpeg is not installed') ||
       rawError.includes('ffmpeg is not installed')
     ) {
-      return 'Media converter (ffmpeg) is missing. NovaDownloader will install it automatically - click Retry in a moment.';
+      return 'Media converter (ffmpeg) is missing. Clipvo will install it automatically - click Retry in a moment.';
     }
     if (rawError.includes('Conversion failed') || rawError.includes('Unable to embed using ffprobe & ffmpeg')) {
       return 'Postprocessing error: failed to merge the audio and video streams.';
@@ -607,16 +615,15 @@ export class DownloadEngine extends EventEmitter {
 
     const outputTemplate = path.join(outputFolder, '%(title)s [%(id)s].%(ext)s');
 
+    const hasTrim = !!(ffmpeg && (request.clipStart?.trim() || request.clipEnd?.trim()));
+
     const args: string[] = [
       '--newline',
       '--no-playlist',
       '--socket-timeout',
       '20',
       '--no-check-certificates',
-      '-N',
-      '4',
-      '--concurrent-fragments',
-      '4',
+      ...(hasTrim ? [] : ['-N', '4', '--concurrent-fragments', '4']),
       '--buffer-size',
       '64K',
       '--http-chunk-size',
@@ -627,8 +634,8 @@ export class DownloadEngine extends EventEmitter {
       '10',
       '--retry-sleep',
       '2',
-      '--extractor-args',
-      'youtube:player_client=android,web,ios',
+      '--js-runtimes',
+      `node:${process.execPath}`,
       '--progress-template',
       'NOVAPROGRESS|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._total_bytes_estimate_str)s|%(progress._downloaded_bytes_str)s',
       '-o',
@@ -637,6 +644,11 @@ export class DownloadEngine extends EventEmitter {
 
     if (ffmpeg) {
       args.push('--ffmpeg-location', ffmpeg);
+      if (hasTrim) {
+        const start = request.clipStart?.trim() || '00:00';
+        const end = request.clipEnd?.trim() || 'inf';
+        args.push('--download-sections', `*${start}-${end}`, '--force-keyframes-at-cuts');
+      }
     }
 
     if (request.formatType === 'audio') {
@@ -692,7 +704,7 @@ export class DownloadEngine extends EventEmitter {
       }
     }
 
-    args.push(request.url);
+    args.push('--', request.url);
 
     const progressObj: DownloadProgress = {
       id: request.id,

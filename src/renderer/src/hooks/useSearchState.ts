@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SearchResultItem, SearchFilterOptions, SearchResponse } from '../types';
 
-export type SearchFilterType = 'all' | 'video' | 'playlist';
+export type SearchFilterType = 'all' | 'video' | 'playlist' | 'live' | 'movie' | 'music';
 export type SearchDuration = 'any' | 'short' | 'medium' | 'long';
-export type SearchSortBy = 'relevance' | 'date' | 'views';
+export type SearchSortBy = 'relevance' | 'date' | 'views' | 'longest';
+export type SearchUploadDate = 'any' | 'today' | 'week' | 'month';
 
 const PAGE_SIZE = 16;
 const SESSION_KEY = 'novadl_search_session';
@@ -17,6 +18,7 @@ interface PersistedSession {
   filterType: SearchFilterType;
   duration: SearchDuration;
   sortBy: SearchSortBy;
+  uploadDate?: SearchUploadDate;
   results: SearchResultItem[];
   lastExecutedQuery: string;
   hasMore: boolean;
@@ -70,6 +72,7 @@ export function useSearchState(performSearch: (options: SearchFilterOptions) => 
   const [filterType, setFilterType] = useState<SearchFilterType>(restored.filterType);
   const [duration, setDuration] = useState<SearchDuration>(restored.duration);
   const [sortBy, setSortBy] = useState<SearchSortBy>(restored.sortBy);
+  const [uploadDate, setUploadDate] = useState<SearchUploadDate>(restored.uploadDate || 'any');
 
   const [results, setResults] = useState<SearchResultItem[]>(restored.results);
   const [lastExecutedQuery, setLastExecutedQuery] = useState(restored.lastExecutedQuery);
@@ -99,6 +102,7 @@ export function useSearchState(performSearch: (options: SearchFilterOptions) => 
       filterType,
       duration,
       sortBy,
+      uploadDate,
       results: results.slice(0, MAX_PERSISTED_RESULTS),
       lastExecutedQuery,
       hasMore,
@@ -107,7 +111,7 @@ export function useSearchState(performSearch: (options: SearchFilterOptions) => 
     };
     sessionRef.current = session;
     writeJSON(SESSION_KEY, session);
-  }, [query, filterType, duration, sortBy, results, lastExecutedQuery, hasMore, currentPage]);
+  }, [query, filterType, duration, sortBy, uploadDate, results, lastExecutedQuery, hasMore, currentPage]);
 
   /**
    * Records the current scroll offset.
@@ -174,6 +178,7 @@ export function useSearchState(performSearch: (options: SearchFilterOptions) => 
         filterType?: SearchFilterType;
         duration?: SearchDuration;
         sortBy?: SearchSortBy;
+        uploadDate?: SearchUploadDate;
         page?: number;
         append?: boolean;
       }
@@ -184,6 +189,7 @@ export function useSearchState(performSearch: (options: SearchFilterOptions) => 
       const targetType = overrides?.filterType ?? filterType;
       const targetDuration = overrides?.duration ?? duration;
       const targetSort = overrides?.sortBy ?? sortBy;
+      const targetUploadDate = overrides?.uploadDate ?? uploadDate;
       const page = overrides?.page ?? 1;
       const append = overrides?.append ?? false;
 
@@ -205,6 +211,7 @@ export function useSearchState(performSearch: (options: SearchFilterOptions) => 
           filterType: targetType,
           duration: targetDuration,
           sortBy: targetSort,
+          uploadDate: targetUploadDate,
           page,
           pageSize: PAGE_SIZE,
         });
@@ -242,7 +249,7 @@ export function useSearchState(performSearch: (options: SearchFilterOptions) => 
         }
       }
     },
-    [performSearch, filterType, duration, sortBy, rememberSearch]
+    [performSearch, filterType, duration, sortBy, uploadDate, rememberSearch]
   );
 
   const loadMore = useCallback(() => {
@@ -252,10 +259,16 @@ export function useSearchState(performSearch: (options: SearchFilterOptions) => 
 
   /** Re-runs the active query against a changed filter, keeping the term intact. */
   const applyFilters = useCallback(
-    (next: { filterType?: SearchFilterType; duration?: SearchDuration; sortBy?: SearchSortBy }) => {
+    (next: {
+      filterType?: SearchFilterType;
+      duration?: SearchDuration;
+      sortBy?: SearchSortBy;
+      uploadDate?: SearchUploadDate;
+    }) => {
       if (next.filterType !== undefined) setFilterType(next.filterType);
       if (next.duration !== undefined) setDuration(next.duration);
       if (next.sortBy !== undefined) setSortBy(next.sortBy);
+      if (next.uploadDate !== undefined) setUploadDate(next.uploadDate);
 
       const term = lastExecutedQuery || query;
       if (term.trim()) {
@@ -293,6 +306,7 @@ export function useSearchState(performSearch: (options: SearchFilterOptions) => 
     filterType,
     duration,
     sortBy,
+    uploadDate,
     applyFilters,
 
     // Results

@@ -1,5 +1,21 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
+  Home,
+  Search,
+  ArrowDownCircle,
+  Library,
+  Settings,
+  Sun,
+  Moon,
+  FolderOpen,
+  CheckCircle2,
+  AlertCircle,
+  Info,
+  Loader2,
+  Wifi,
+  Crown,
+} from 'lucide-react';
+import {
   VideoMetadata,
   DownloadProgress,
   DownloadHistoryItem,
@@ -10,21 +26,26 @@ import {
   PlaylistMetadata,
   ZipFileItem,
 } from './types';
+import { isSupportedVideoUrl, detectPlatform } from '../../shared/platforms';
 import { clientService, isElectron } from './services/api';
-import { Navbar } from './components/Navbar';
-import { UrlInput } from './components/UrlInput';
-import { VideoPreview } from './components/VideoPreview';
-import { SearchResults } from './components/SearchResults';
-import { VideoPlayerModal, QuickQuality, QuickAudioFormat } from './components/VideoPlayerModal';
+import { offlineLibrary, OfflineMediaRecord } from './services/offlineLibrary';
+import { saveBlobToDevice, triggerHaptic } from './services/nativeBridge';
+import { HomeView } from './components/HomeView';
+import { MobileSearchView } from './components/MobileSearchView';
+import { DownloadsHub } from './components/DownloadsHub';
+import { OfflineLibraryView } from './components/OfflineLibraryView';
+import { DownloadSheet } from './components/DownloadSheet';
+import { LiveStreamPlayer, ActivePlayerSession } from './components/LiveStreamPlayer';
 import { PlaylistView } from './components/PlaylistView';
-import { DownloadQueue } from './components/DownloadQueue';
-import { BatchDownloader } from './components/BatchDownloader';
-import { HistoryList } from './components/HistoryList';
-import { SettingsModal } from './components/SettingsModal';
 import { BatchZipModal } from './components/BatchZipModal';
+import { SettingsModal } from './components/SettingsModal';
+import { LandingPage } from './components/LandingPage';
+import { ClipvoLogo } from './components/ClipvoLogo';
 import { useSearchState } from './hooks/useSearchState';
+import { isNativeMobile } from './services/nativeBridge';
 import { formatProperFileName } from './utils/sanitize';
-import { CheckCircle2, AlertCircle, Info, Sparkles, Loader2, ArrowLeft } from 'lucide-react';
+
+type MainTab = 'home' | 'search' | 'downloads' | 'library';
 
 interface Toast {
   id: string;
@@ -33,24 +54,49 @@ interface Toast {
 }
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'single' | 'search' | 'batch' | 'queue' | 'history'>('single');
+  const isStandalonePwa =
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(display-mode: standalone)')?.matches ||
+      (window.navigator as any).standalone === true);
+
+  // Show the high-converting Landing Page on first visit to '/' in a normal browser;
+  // Electron Desktop, Capacitor Native Mobile, Installed PWA, and '/app' open straight into the app!
+  const [viewMode, setViewMode] = useState<'landing' | 'app'>(() => {
+    if (isElectron || isNativeMobile() || isStandalonePwa) return 'app';
+    if (typeof window !== 'undefined') {
+      const p = window.location.pathname;
+      if (p.startsWith('/app') || window.location.search.includes('app=1')) return 'app';
+    }
+    return 'landing';
+  });
+  const [landingSection, setLandingSection] = useState<'top' | 'download' | 'pricing'>('top');
+
+  const [activeTab, setActiveTab] = useState<MainTab>('home');
+  const [downloadsInitialSubTab, setDownloadsInitialSubTab] = useState<'queue' | 'batch'>('queue');
+
   const [url, setUrl] = useState<string>('');
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
-  const [videoMetadata, setVideoMetadata] = useState<VideoMetadata | null>(null);
+  const [sheetMetadata, setSheetMetadata] = useState<VideoMetadata | null>(null);
   const [playlistMetadata, setPlaylistMetadata] = useState<PlaylistMetadata | null>(null);
+
   const [downloads, setDownloads] = useState<DownloadProgress[]>([]);
   const [history, setHistory] = useState<DownloadHistoryItem[]>([]);
+  const [offlineItems, setOfflineItems] = useState<Omit<OfflineMediaRecord, 'blob'>[]>([]);
+  const [storageUsedBytes, setStorageUsedBytes] = useState<number>(0);
+
   const [binaryStatus, setBinaryStatus] = useState<BinaryStatus | null>(null);
   const [clipboardUrl, setClipboardUrl] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isUpdatingBinary, setIsUpdatingBinary] = useState<boolean>(false);
   const [isInstallingFfmpeg, setIsInstallingFfmpeg] = useState<boolean>(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  // Index into the retained search results, or null when no preview is open.
-  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
-  // Set when the downloader was opened from a search result, so the user can
-  // step back to exactly the results they left.
-  const [cameFromSearch, setCameFromSearch] = useState<boolean>(false);
+
+  // Live Stream / Offline Now Playing Session
+  const [playerSession, setPlayerSession] = useState<ActivePlayerSession | null>(null);
+  const [playerMinimized, setPlayerMinimized] = useState<boolean>(false);
+  const activeBlobUrlRef = useRef<string | null>(null);
+
+  // Batch ZIP prompt
   const [batchZipPrompt, setBatchZipPrompt] = useState<{
     isOpen: boolean;
     batchTitle: string;
@@ -72,7 +118,7 @@ export const App: React.FC = () => {
   >(new Map());
 
   const [settings, setSettings] = useState<AppSettings>({
-    downloadFolder: isElectron ? '' : 'Browser Downloads',
+    downloadFolder: isElectron ? '' : 'Device Storage & Offline Vault',
     maxConcurrentDownloads: 3,
     theme: 'dark',
     autoDetectClipboard: true,
@@ -80,83 +126,114 @@ export const App: React.FC = () => {
     preferredAudioFormat: 'mp3',
     embedThumbnailDefault: true,
     autoCheckBinaryUpdates: true,
+    saveToOfflineLibraryDefault: true,
   });
 
-  // Mirrors `settings` so callbacks registered once (the [] effect below) read
-  // the current folder instead of the value captured at mount.
   const settingsRef = useRef(settings);
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
 
-  // The search session lives here rather than inside SearchResults so that
-  // switching tabs (or restarting the app) never discards the user's query,
-  // filters, loaded pages or scroll position.
   const search = useSearchState(useCallback((opts) => clientService.searchYouTube(opts), []));
 
-  const showToast = (message: string, type: 'info' | 'success' | 'error' = 'info') => {
+  const handleFetchDiscover = useCallback(
+    (cat: string, genre = 'all', sort = 'popular') => clientService.fetchDiscover(cat, genre, sort),
+    []
+  );
+  const handleReadClipboard = useCallback(() => clientService.readClipboard(), []);
+  const handleFetchSuggestions = useCallback((q: string) => clientService.searchSuggestions(q), []);
+  const handleResolveStream = useCallback((u: string) => clientService.resolveStream(u), []);
+
+  const openLanding = useCallback((section: 'top' | 'download' | 'pricing' = 'top') => {
+    setLandingSection(section);
+    setViewMode('landing');
+    try {
+      window.history.pushState({}, '', '/');
+    } catch {}
+  }, []);
+
+  const enterApp = useCallback(() => {
+    setViewMode('app');
+    try {
+      window.history.pushState({}, '', '/app');
+    } catch {}
+  }, []);
+
+  const showToast = useCallback((message: string, type: 'info' | 'success' | 'error' = 'info') => {
     const id = `${Date.now()}-${Math.random()}`;
-    setToasts((prev) => [...prev, { id, message, type }]);
+    setToasts((prev) => [...prev.slice(-2), { id, message, type }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4000);
-  };
+    }, 3600);
+  }, []);
 
-  // Sync theme
+  const refreshOfflineLibrary = useCallback(async () => {
+    if (isElectron) return;
+    const items = await offlineLibrary.listMetadata();
+    setOfflineItems(items);
+    setStorageUsedBytes(items.reduce((sum, i) => sum + (i.fileSizeBytes || 0), 0));
+  }, []);
+
   const applyTheme = (theme: 'light' | 'dark') => {
     document.documentElement.setAttribute('data-theme', theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#050507' : '#f5f5f7');
+    }
   };
 
-  const toggleTheme = () => {
-    const next = settings.theme === 'dark' ? 'light' : 'dark';
-    handleSaveSettings({ theme: next });
-  };
-
-  // Initial Data Fetch
+  // Boot: settings, history, offline library, binary status, live progress
   useEffect(() => {
     clientService.getSettings().then((res) => {
       setSettings(res);
       applyTheme(res.theme || 'dark');
     });
-
     clientService.getHistory().then(setHistory);
     clientService.getBinaryStatus().then(setBinaryStatus);
+    refreshOfflineLibrary();
 
     const unsubscribe = clientService.onDownloadProgress((prog) => {
       setDownloads((prev) => {
-        const existingIndex = prev.findIndex((d) => d.id === prog.id);
-        if (existingIndex >= 0) {
+        const idx = prev.findIndex((d) => d.id === prog.id);
+        if (idx >= 0) {
           const next = [...prev];
-          next[existingIndex] = prog;
+          next[idx] = prog;
           return next;
         }
         return [prog, ...prev];
       });
 
       if (prog.status === 'completed') {
-        showToast(`Downloaded: ${prog.title}`, 'success');
-        clientService.getHistory().then(setHistory);
+        triggerHaptic('success');
+        showToast(`Saved: ${prog.title}`, 'success');
+        setTimeout(() => {
+          clientService.getHistory().then(setHistory);
+          refreshOfflineLibrary();
+        }, 500);
       } else if (prog.status === 'error') {
-        showToast(`Failed: ${prog.error || 'Download failed'}`, 'error');
+        triggerHaptic('error');
+        showToast(prog.error || 'Download failed', 'error');
       }
 
-      // Check if item belongs to an active batch
+      // Batch ZIP tracker (works on BOTH Desktop & Web/Mobile!)
       if (prog.batchId && activeBatchesRef.current.has(prog.batchId)) {
         const batch = activeBatchesRef.current.get(prog.batchId)!;
         if (!batch.processedIds.has(prog.id)) {
           if (prog.status === 'completed') {
             batch.processedIds.add(prog.id);
-            let ext = 'mp4';
-            if (prog.filePath && prog.filePath.includes('.')) {
-              ext = prog.filePath.split('.').pop() || 'mp4';
-            }
-            const properName = formatProperFileName(prog.itemIndex, prog.title, ext);
-            if (prog.filePath) {
-              batch.completedFiles.push({
-                filePath: prog.filePath,
-                entryName: properName,
-              });
-            }
+            const rawExt =
+              prog.fileName?.split('.').pop() ||
+              prog.filePath?.split('.').pop() ||
+              (prog.formatType === 'audio' ? 'mp3' : 'mp4');
+            const properName = formatProperFileName(prog.itemIndex, prog.title, rawExt);
+            batch.completedFiles.push({
+              filePath: prog.filePath || '',
+              entryName: properName,
+              jobId: prog.id,
+              url: prog.url,
+              formatType: prog.formatType,
+              quality: prog.quality,
+            });
           } else if (prog.status === 'error' || prog.status === 'cancelled') {
             batch.processedIds.add(prog.id);
           }
@@ -176,518 +253,658 @@ export const App: React.FC = () => {
       }
     });
 
-    // The converter may finish installing after startup; keep Settings in sync.
-    const unsubscribeBinary = clientService.onBinaryStatus(setBinaryStatus);
-
+    const unsubBinary = clientService.onBinaryStatus(setBinaryStatus);
     return () => {
       unsubscribe();
-      unsubscribeBinary();
+      unsubBinary();
     };
-  }, []);
+  }, [refreshOfflineLibrary, showToast]);
 
-  // Sync Theme attribute
   useEffect(() => {
     applyTheme(settings.theme);
   }, [settings.theme]);
 
-  // Clipboard Polling (Electron)
+  // Multi-Platform Clipboard Auto-Detect (YouTube, TikTok, IG, FB, X, Twitch, Vimeo, SoundCloud, Reddit)
   useEffect(() => {
-    if (!settings.autoDetectClipboard || !isElectron) return;
+    if (!settings.autoDetectClipboard) return;
+    let lastChecked = '';
 
-    let lastClipboardText = '';
-    const interval = setInterval(async () => {
+    const checkClipboard = async () => {
       try {
-        const text = await clientService.readClipboard();
-        if (
-          text &&
-          text !== lastClipboardText &&
-          (text.includes('youtube.com/watch') ||
-            text.includes('youtu.be/') ||
-            text.includes('youtube.com/shorts/') ||
-            text.includes('youtube.com/playlist')) &&
-          text !== url
-        ) {
-          lastClipboardText = text;
-          setClipboardUrl(text.trim());
+        const text = (await clientService.readClipboard()).trim();
+        if (text && text !== lastChecked && text !== url && isSupportedVideoUrl(text)) {
+          lastChecked = text;
+          setClipboardUrl(text);
         }
-      } catch {}
-    }, 2500);
-
-    return () => clearInterval(interval);
-  }, [settings.autoDetectClipboard, url]);
-
-  // Analyze URL or Playlist
-  const handleAnalyze = async (targetUrl?: string) => {
-    const inputUrl = targetUrl || url;
-    if (!inputUrl.trim()) return;
-
-    setIsAnalyzing(true);
-    setVideoMetadata(null);
-    setPlaylistMetadata(null);
-    setClipboardUrl(null);
-
-    try {
-      const result = await clientService.analyzeUrl(inputUrl.trim());
-      if (result.isPlaylist && result.playlist) {
-        setPlaylistMetadata(result.playlist);
-        showToast(`Loaded playlist: ${result.playlist.title}`, 'info');
-      } else if (result.metadata) {
-        setVideoMetadata(result.metadata);
-        showToast(`Loaded: ${result.metadata.title}`, 'info');
+      } catch {
+        // ignore clipboard denial on mobile web until user taps Paste
       }
-    } catch (err: any) {
-      showToast(err.message || 'Failed to analyze link', 'error');
-    } finally {
-      setIsAnalyzing(false);
-    }
-  };
-
-  // Start Download.
-  // `stayOnTab` keeps searching uninterrupted when downloads are fired off from
-  // a search card — the queue badge is enough feedback there.
-  const handleStartDownload = async (
-    req: DownloadRequest,
-    opts?: { stayOnTab?: boolean; silent?: boolean }
-  ) => {
-    try {
-      await clientService.startDownload(req);
-      if (!opts?.silent) {
-        showToast(`Started: ${req.title}`, 'info');
-      }
-      if (isElectron && !opts?.stayOnTab) {
-        setActiveTab('queue');
-      }
-    } catch (err: any) {
-      showToast(err.message || 'Failed to start download', 'error');
-    }
-  };
-
-  // Enqueue Batch
-  const handleEnqueueBatch = (requests: DownloadRequest[]) => {
-    if (requests.length === 0) return;
-    const first = requests[0];
-    if (first.batchId) {
-      activeBatchesRef.current.set(first.batchId, {
-        batchId: first.batchId,
-        batchTitle: first.batchTitle || 'Batch Download',
-        totalCount: requests.length,
-        completedFiles: [],
-        processedIds: new Set(),
-      });
-    }
-    for (const req of requests) {
-      handleStartDownload(req, { stayOnTab: true, silent: true });
-    }
-  };
-
-  const handleFetchSuggestions = useCallback(
-    (q: string) => clientService.searchSuggestions(q),
-    []
-  );
-
-  const handleOpenExternal = (targetUrl: string) => {
-    window.open(targetUrl, '_blank', 'noopener,noreferrer');
-  };
-
-  // Open a search result in the full downloader (all formats, subtitles, art).
-  const handleOpenInDownloader = (item: SearchResultItem) => {
-    setPreviewIndex(null);
-    setUrl(item.url);
-    setCameFromSearch(true);
-    setActiveTab('single');
-    handleAnalyze(item.url);
-  };
-
-  // Return to the retained search results from the downloader.
-  const handleBackToSearch = () => {
-    setCameFromSearch(false);
-    setActiveTab('search');
-  };
-
-  const handlePreviewItem = (item: SearchResultItem) => {
-    const idx = search.results.findIndex(
-      (r) => r.id === item.id && !!r.isPlaylist === !!item.isPlaylist
-    );
-    setPreviewIndex(idx >= 0 ? idx : null);
-  };
-
-  // Step through results without leaving the player, skipping playlists since
-  // they have no embeddable video.
-  const handlePreviewNavigate = (direction: -1 | 1) => {
-    setPreviewIndex((current) => {
-      if (current === null) return current;
-      let next = current + direction;
-      while (next >= 0 && next < search.results.length && search.results[next].isPlaylist) {
-        next += direction;
-      }
-      if (next < 0 || next >= search.results.length) return current;
-      return next;
-    });
-  };
-
-  // Quick download straight from a search card or the preview player.
-  const handleQuickDownload = (
-    item: SearchResultItem,
-    formatType: 'video' | 'audio',
-    quality?: string
-  ) => {
-    const audioFormat = (formatType === 'audio'
-      ? quality || settings.preferredAudioFormat || 'mp3'
-      : settings.preferredAudioFormat || 'mp3') as 'mp3' | 'm4a' | 'flac' | 'wav';
-
-    const req: DownloadRequest = {
-      id: `${item.id}-${Date.now()}`,
-      url: item.url,
-      title: item.title,
-      thumbnail: item.thumbnail,
-      channel: item.uploader,
-      formatType,
-      quality:
-        formatType === 'audio'
-          ? audioFormat
-          : quality || settings.preferredVideoQuality || '1080p',
-      audioFormat,
-      outputPath: settings.downloadFolder,
-      embedThumbnail: settings.embedThumbnailDefault,
     };
 
-    handleStartDownload(req, { stayOnTab: true, silent: true });
-    showToast(
-      `Queued ${formatType === 'audio' ? audioFormat.toUpperCase() : req.quality}: ${item.title}`,
-      'success'
-    );
-  };
-
-  // Cancel Download
-  const handleCancelDownload = async (id: string) => {
-    try {
-      await clientService.cancelDownload(id);
-      showToast('Download cancelled', 'info');
-    } catch (err: any) {
-      showToast(err.message || 'Failed to cancel', 'error');
+    if (isElectron) {
+      const timer = setInterval(checkClipboard, 2500);
+      return () => clearInterval(timer);
     }
-  };
 
-  // Retry Download
-  const handleRetryDownload = async (id: string) => {
-    try {
-      const ok = await clientService.retryDownload(id);
-      if (ok) {
-        showToast('Retrying download...', 'info');
-      } else {
-        // Fallback: check if we have the request in downloads
-        const dl = downloads.find((d) => d.id === id);
-        if (dl) {
-          handleStartDownload({
-            id: dl.id,
-            url: dl.url,
-            title: dl.title,
-            thumbnail: dl.thumbnail,
-            formatType: 'video',
-            quality: '1080p',
-            outputPath: settings.downloadFolder,
-            batchId: dl.batchId,
-            batchTitle: dl.batchTitle,
-            itemIndex: dl.itemIndex,
-          });
+    const onFocus = () => void checkClipboard();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [settings.autoDetectClipboard, url]);
+
+  const closePlayer = useCallback(() => {
+    if (activeBlobUrlRef.current) {
+      URL.revokeObjectURL(activeBlobUrlRef.current);
+      activeBlobUrlRef.current = null;
+    }
+    setPlayerSession(null);
+    setPlayerMinimized(false);
+  }, []);
+
+  // Analyze ANY platform link -> opens Apple DownloadSheet or PlaylistView
+  const handleAnalyze = useCallback(
+    async (targetUrl?: string) => {
+      const inputUrl = (targetUrl ?? url).trim();
+      if (!inputUrl) return;
+
+      setIsAnalyzing(true);
+      setClipboardUrl(null);
+
+      try {
+        const result = await clientService.analyzeUrl(inputUrl);
+        if (result.isPlaylist && result.playlist) {
+          setPlaylistMetadata(result.playlist);
+          showToast(`Playlist ready: ${result.playlist.title}`, 'info');
+        } else if (result.metadata) {
+          setSheetMetadata(result.metadata);
+          triggerHaptic('light');
         }
+      } catch (err: any) {
+        triggerHaptic('error');
+        showToast(err.message || 'Could not analyze that link', 'error');
+      } finally {
+        setIsAnalyzing(false);
       }
-    } catch (err: any) {
-      showToast(err.message || 'Failed to retry', 'error');
-    }
-  };
+    },
+    [url, showToast]
+  );
 
-  // Retry All Failed Downloads
-  const handleRetryAllFailed = async () => {
-    try {
-      const count = await clientService.retryAllFailed();
-      if (count > 0) {
-        showToast(`Retrying ${count} failed item${count > 1 ? 's' : ''}...`, 'info');
-      } else {
-        const failedItems = downloads.filter((d) => d.status === 'error');
-        for (const dl of failedItems) {
-          handleRetryDownload(dl.id);
+  // Start Download
+  const handleStartDownload = useCallback(
+    async (req: DownloadRequest, opts?: { switchToQueue?: boolean; silent?: boolean }) => {
+      try {
+        await clientService.startDownload(req);
+        if (!opts?.silent) {
+          showToast(`Downloading: ${req.title}`, 'info');
         }
+        if (opts?.switchToQueue) {
+          setDownloadsInitialSubTab('queue');
+          setActiveTab('downloads');
+        }
+      } catch (err: any) {
+        showToast(err.message || 'Failed to start download', 'error');
       }
-    } catch (err: any) {
-      showToast(err.message || 'Failed to retry items', 'error');
+    },
+    [showToast]
+  );
+
+  const handleEnqueueBatch = useCallback(
+    (requests: DownloadRequest[]) => {
+      if (requests.length === 0) return;
+      const first = requests[0];
+      if (first.batchId) {
+        activeBatchesRef.current.set(first.batchId, {
+          batchId: first.batchId,
+          batchTitle: first.batchTitle || 'Batch Download',
+          totalCount: requests.length,
+          completedFiles: [],
+          processedIds: new Set(),
+        });
+      }
+      for (const req of requests) {
+        handleStartDownload(req, { silent: true });
+      }
+      showToast(`Queued ${requests.length} downloads`, 'success');
+      setDownloadsInitialSubTab('queue');
+      setActiveTab('downloads');
+    },
+    [handleStartDownload, showToast]
+  );
+
+  // Open Live Stream / Preview Player for any search/discover item or analyzed video
+  const handlePlayItem = useCallback((item: SearchResultItem) => {
+    if (activeBlobUrlRef.current) {
+      URL.revokeObjectURL(activeBlobUrlRef.current);
+      activeBlobUrlRef.current = null;
     }
+    const plat = item.platform || detectPlatform(item.url).id;
+    setPlayerSession({
+      id: item.id,
+      url: item.url,
+      title: item.title,
+      uploader: item.uploader,
+      thumbnail: item.thumbnail,
+      platform: plat,
+      isLive: item.isLive,
+    });
+    setPlayerMinimized(false);
+  }, []);
+
+  const handlePlayFromMetadata = useCallback((meta: VideoMetadata) => {
+    setSheetMetadata(null);
+    if (activeBlobUrlRef.current) {
+      URL.revokeObjectURL(activeBlobUrlRef.current);
+      activeBlobUrlRef.current = null;
+    }
+    setPlayerSession({
+      id: meta.id,
+      url: meta.url,
+      title: meta.title,
+      uploader: meta.uploader,
+      thumbnail: meta.thumbnail,
+      platform: meta.platform || detectPlatform(meta.url).id,
+      isLive: meta.isLive,
+    });
+    setPlayerMinimized(false);
+  }, []);
+
+  // Play a saved file directly from IndexedDB Offline Vault!
+  const handlePlayOfflineItem = useCallback(
+    async (id: string) => {
+      const record = await offlineLibrary.getItem(id);
+      if (!record || !record.blob) {
+        showToast('Offline media file not found', 'error');
+        return;
+      }
+      if (activeBlobUrlRef.current) {
+        URL.revokeObjectURL(activeBlobUrlRef.current);
+      }
+      const blobUrl = URL.createObjectURL(record.blob);
+      activeBlobUrlRef.current = blobUrl;
+
+      setPlayerSession({
+        id: record.id,
+        url: record.url,
+        title: record.title,
+        uploader: record.channel,
+        thumbnail: record.thumbnail,
+        platform: record.platform,
+        offlineBlobUrl: blobUrl,
+        offlineMimeType: record.mimeType,
+        offlineFormatType: record.formatType,
+      });
+      setPlayerMinimized(false);
+    },
+    [showToast]
+  );
+
+  const handleExportOfflineItem = useCallback(
+    async (id: string, share = false) => {
+      const record = await offlineLibrary.getItem(id);
+      if (!record || !record.blob) {
+        showToast('File not found in Offline Vault', 'error');
+        return;
+      }
+      await saveBlobToDevice(record.blob, record.fileName, { share });
+      showToast(share ? 'Opened share sheet' : `Saved ${record.fileName}`, 'success');
+    },
+    [showToast]
+  );
+
+  const handleDeleteOfflineItem = useCallback(
+    async (id: string) => {
+      await offlineLibrary.deleteItem(id);
+      await clientService.deleteHistoryItem(id);
+      refreshOfflineLibrary();
+      clientService.getHistory().then(setHistory);
+      showToast('Removed from Offline Vault', 'info');
+    },
+    [refreshOfflineLibrary, showToast]
+  );
+
+  const handleClearOfflineAll = useCallback(async () => {
+    await offlineLibrary.clearAll();
+    refreshOfflineLibrary();
+    showToast('Offline Vault cleared', 'info');
+  }, [refreshOfflineLibrary, showToast]);
+
+  const handleQuickAudio = useCallback(
+    (item: SearchResultItem) => {
+      const audioFormat = (settings.preferredAudioFormat || 'mp3') as 'mp3' | 'm4a' | 'flac' | 'wav';
+      handleStartDownload({
+        id: `${item.id}-${Date.now()}`,
+        url: item.url,
+        title: item.title,
+        thumbnail: item.thumbnail,
+        channel: item.uploader,
+        platform: item.platform || detectPlatform(item.url).id,
+        formatType: 'audio',
+        quality: audioFormat,
+        audioFormat,
+        outputPath: settings.downloadFolder,
+        embedThumbnail: settings.embedThumbnailDefault,
+        saveToLibrary: settings.saveToOfflineLibraryDefault !== false,
+      });
+    },
+    [settings, handleStartDownload]
+  );
+
+  const handleSaveSettings = async (updates: Partial<AppSettings>) => {
+    const updated = await clientService.saveSettings(updates);
+    setSettings(updated);
+    showToast('Settings updated', 'info');
   };
 
-  // Select Folder
   const handleChangeFolder = async () => {
-    try {
-      const folder = await clientService.selectFolder();
-      if (folder) {
-        const updated = await clientService.saveSettings({ downloadFolder: folder });
-        setSettings(updated);
-        showToast(`Download location updated`, 'success');
-      }
-    } catch {
-      showToast('Failed to select folder', 'error');
+    const folder = await clientService.selectFolder();
+    if (folder) {
+      await handleSaveSettings({ downloadFolder: folder });
     }
   };
 
-  const handleOpenDownloadsFolder = async () => {
-    try {
-      await clientService.openFolder(settings.downloadFolder);
-    } catch {
-      showToast('Failed to open folder', 'error');
-    }
-  };
-
-  const handleOpenFile = async (filePath: string) => {
-    try {
-      await clientService.openFile(filePath);
-    } catch {
-      showToast('Failed to open file', 'error');
-    }
-  };
-
-  // Update yt-dlp
   const handleUpdateYtDlp = async () => {
     setIsUpdatingBinary(true);
     try {
       const res = await clientService.updateYtDlp();
-      if (res.success) {
-        showToast(res.message, 'success');
-        const status = await clientService.getBinaryStatus();
-        setBinaryStatus(status);
-      } else {
-        showToast(res.message, 'error');
-      }
-    } catch (err: any) {
-      showToast(err.message || 'Failed to update', 'error');
+      showToast(res.message, res.success ? 'success' : 'error');
+      clientService.getBinaryStatus().then(setBinaryStatus);
     } finally {
       setIsUpdatingBinary(false);
     }
   };
 
-  // Install the media converter on demand (auto-runs at startup too)
   const handleInstallFfmpeg = async () => {
     setIsInstallingFfmpeg(true);
     try {
       const res = await clientService.installFfmpeg();
       showToast(res.message, res.success ? 'success' : 'error');
-      const status = await clientService.getBinaryStatus();
-      setBinaryStatus(status);
-    } catch (err: any) {
-      showToast(err.message || 'Failed to install ffmpeg', 'error');
+      clientService.getBinaryStatus().then(setBinaryStatus);
     } finally {
       setIsInstallingFfmpeg(false);
     }
   };
 
-  const handleClearCompleted = () => {
-    setDownloads((prev) => prev.filter((d) => d.status === 'downloading' || d.status === 'processing'));
-  };
-
-  const handleClearHistory = async () => {
-    await clientService.clearHistory();
-    setHistory([]);
-    showToast('Download history cleared', 'info');
-  };
-
-  const handleDeleteHistoryItem = async (id: string) => {
-    await clientService.deleteHistoryItem(id);
-    setHistory((prev) => prev.filter((h) => h.id !== id));
-  };
-
-  const handleSaveSettings = async (updates: Partial<AppSettings>) => {
-    const updated = await clientService.saveSettings(updates);
-    setSettings(updated);
-    showToast('Settings saved', 'info');
-  };
-
   const activeDownloadsCount = downloads.filter(
-    (d) => d.status === 'downloading' || d.status === 'processing'
+    (d) => d.status === 'downloading' || d.status === 'processing' || d.status === 'queued'
   ).length;
 
-  return (
-    <div className="app-container">
-      <Navbar
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        activeDownloadsCount={activeDownloadsCount}
-        theme={settings.theme}
-        onToggleTheme={toggleTheme}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        onOpenDownloadsFolder={handleOpenDownloadsFolder}
-        binaryStatus={binaryStatus}
-        isElectron={isElectron}
-      />
+  const isMacElectron = isElectron && navigator.userAgent.includes('Mac');
+  const engineOnline = binaryStatus?.ytdlp?.available;
 
-      <main className="main-view">
-        {activeTab === 'single' && (
-          <>
-            {cameFromSearch && (
-              <button className="back-to-search" onClick={handleBackToSearch}>
-                <ArrowLeft size={15} />
-                <span>
-                  Back to results{search.lastExecutedQuery ? ` for "${search.lastExecutedQuery}"` : ''}
+  const pageTitles: Record<MainTab, string> = {
+    home: 'Discover',
+    search: 'Search',
+    downloads: 'Downloads',
+    library: 'Library',
+  };
+
+  const navItems: Array<{ id: MainTab; label: string; icon: React.ComponentType<any>; badge?: number }> = [
+    { id: 'home', label: 'Home', icon: Home },
+    { id: 'search', label: 'Search', icon: Search },
+    { id: 'downloads', label: 'Downloads', icon: ArrowDownCircle, badge: activeDownloadsCount },
+    { id: 'library', label: 'Library', icon: Library },
+  ];
+
+  if (viewMode === 'landing') {
+    return (
+      <LandingPage
+        theme={settings.theme}
+        onToggleTheme={() =>
+          handleSaveSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })
+        }
+        onLaunchApp={enterApp}
+        initialSection={landingSection}
+      />
+    );
+  }
+
+  return (
+    <div className="nova-shell">
+      <div className="nova-ambient-bg" />
+
+      {/* Desktop Spotify × Apple Music Sidebar */}
+      <aside className={`desktop-sidebar ${isMacElectron ? 'mac-electron' : ''}`}>
+        <div className="sidebar-brand">
+          <ClipvoLogo size={36} />
+          <div>
+            <div className="brand-title">Clipvo</div>
+            <div className="brand-sub">Media Studio &amp; Vault</div>
+          </div>
+        </div>
+
+        <nav className="sidebar-nav">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`sidebar-item ${active ? 'active' : ''}`}
+                onClick={() => {
+                  triggerHaptic('light');
+                  setActiveTab(item.id);
+                }}
+              >
+                <span className="sidebar-item-left">
+                  <Icon size={18} />
+                  <span>{item.label}</span>
                 </span>
+                {item.badge && item.badge > 0 ? (
+                  <span className="sidebar-badge">{item.badge}</span>
+                ) : null}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="sidebar-footer">
+          <button
+            type="button"
+            className="btn-accent-pill"
+            style={{ width: '100%', padding: '10px 14px', fontSize: '12.5px' }}
+            onClick={() => openLanding('download')}
+          >
+            <Crown size={14} />
+            <span>Apps &amp; Pro Pass</span>
+          </button>
+
+          <div className="sidebar-status-card">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px', fontWeight: 700 }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Wifi size={13} color={engineOnline ? 'var(--accent)' : 'var(--warning)'} />
+                <span>{engineOnline ? 'Engine Online' : 'Connecting...'}</span>
+              </span>
+              <span style={{ fontSize: '10.5px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+                1,000+ sites
+              </span>
+            </div>
+            <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
+              YouTube · TikTok · IG · FB · X · Twitch
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              type="button"
+              className="btn-ghost-pill"
+              style={{ flex: 1 }}
+              onClick={() => handleSaveSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })}
+            >
+              {settings.theme === 'dark' ? <Sun size={14} color="#fbbf24" /> : <Moon size={14} />}
+              <span>{settings.theme === 'dark' ? 'Light' : 'Dark'}</span>
+            </button>
+            <button
+              type="button"
+              className="btn-ghost-pill"
+              style={{ flex: 1 }}
+              onClick={() => setIsSettingsOpen(true)}
+            >
+              <Settings size={14} />
+              <span>Settings</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Stage */}
+      <div className="nova-stage">
+        {/* Translucent Apple Top Bar */}
+        <header className="mobile-topbar">
+          <div className="topbar-title-group">
+            <span className="mobile-only-brand">
+              <ClipvoLogo size={32} />
+            </span>
+            <h1 className="topbar-page-title">{pageTitles[activeTab]}</h1>
+          </div>
+
+          <div className="topbar-actions">
+            {!isElectron && (
+              <button
+                type="button"
+                className="btn-ghost-pill"
+                style={{ padding: '7px 11px', fontSize: '12px', borderColor: 'var(--accent)', color: 'var(--accent)' }}
+                onClick={() => {
+                  triggerHaptic('light');
+                  openLanding('pricing');
+                }}
+              >
+                <Crown size={13} />
+                <span>Pro</span>
               </button>
             )}
+            {isElectron && (
+              <button
+                type="button"
+                className="circle-icon-btn"
+                onClick={() => clientService.openFolder(settings.downloadFolder)}
+                title="Open Downloads Folder"
+              >
+                <FolderOpen size={17} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="circle-icon-btn"
+              onClick={() => {
+                triggerHaptic('light');
+                handleSaveSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' });
+              }}
+              title="Toggle Theme"
+            >
+              {settings.theme === 'dark' ? <Sun size={17} color="#fbbf24" /> : <Moon size={17} />}
+            </button>
+            <button
+              type="button"
+              className="circle-icon-btn"
+              onClick={() => {
+                triggerHaptic('light');
+                setIsSettingsOpen(true);
+              }}
+              title="Settings"
+            >
+              <Settings size={17} />
+            </button>
+          </div>
+        </header>
 
-            <UrlInput
+        {/* Scrollable Screen Body */}
+        <main className="main-view">
+          {activeTab === 'home' && (
+            <HomeView
               url={url}
               setUrl={setUrl}
-              onAnalyze={handleAnalyze}
-              isLoading={isAnalyzing}
+              isAnalyzing={isAnalyzing}
               clipboardUrl={clipboardUrl}
+              onAnalyze={handleAnalyze}
               onUseClipboardUrl={(u) => {
                 setUrl(u);
                 handleAnalyze(u);
               }}
               onDismissClipboard={() => setClipboardUrl(null)}
+              onPlayItem={handlePlayItem}
+              onOpenDownloadForItem={(item) => handleAnalyze(item.url)}
+              onQuickAudio={handleQuickAudio}
+              onOpenBatchTab={() => {
+                setDownloadsInitialSubTab('batch');
+                setActiveTab('downloads');
+              }}
+              onOpenPricing={() => openLanding('pricing')}
+              onFetchDiscover={handleFetchDiscover}
+              onReadClipboard={handleReadClipboard}
             />
+          )}
 
-            {/* Skeleton Loading Feedback */}
-            {isAnalyzing && (
-              <div
-                className="solid-card"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '16px',
-                  padding: '30px',
+          {activeTab === 'search' && (
+            <MobileSearchView
+              search={search}
+              onFetchSuggestions={handleFetchSuggestions}
+              onAnalyzeDirectUrl={(directUrl) => {
+                setUrl(directUrl);
+                handleAnalyze(directUrl);
+              }}
+              onPlayItem={handlePlayItem}
+              onOpenDownloadForItem={(item) => handleAnalyze(item.url)}
+              onQuickAudio={handleQuickAudio}
+              onOpenPricing={() => openLanding('pricing')}
+            />
+          )}
+
+          {activeTab === 'downloads' && (
+            <DownloadsHub
+              key={downloadsInitialSubTab}
+              downloads={downloads}
+              initialSubTab={downloadsInitialSubTab}
+              downloadFolder={settings.downloadFolder}
+              isElectron={isElectron}
+              onCancelDownload={(id) => clientService.cancelDownload(id)}
+              onRetryDownload={(id) => clientService.retryDownload(id)}
+              onRetryAllFailed={() => clientService.retryAllFailed()}
+              onClearCompleted={() =>
+                setDownloads((prev) =>
+                  prev.filter((d) => d.status === 'downloading' || d.status === 'processing' || d.status === 'queued')
+                )
+              }
+              onOpenFile={(p) => clientService.openFile(p)}
+              onOpenFolder={(p) => clientService.openFolder(p || settings.downloadFolder)}
+              onChangeFolder={handleChangeFolder}
+              onEnqueueBatch={handleEnqueueBatch}
+            />
+          )}
+
+          {activeTab === 'library' && (
+            <OfflineLibraryView
+              offlineItems={offlineItems}
+              history={history}
+              storageUsedBytes={storageUsedBytes}
+              isElectron={isElectron}
+              onPlayOfflineItem={handlePlayOfflineItem}
+              onExportOfflineItem={handleExportOfflineItem}
+              onDeleteOfflineItem={handleDeleteOfflineItem}
+              onClearOfflineAll={handleClearOfflineAll}
+              onOpenFile={(p) => clientService.openFile(p)}
+              onOpenFolder={(p) => clientService.openFolder(p || settings.downloadFolder)}
+              onDeleteHistoryItem={async (id) => {
+                await clientService.deleteHistoryItem(id);
+                setHistory((prev) => prev.filter((h) => h.id !== id));
+              }}
+              onClearHistory={async () => {
+                await clientService.clearHistory();
+                setHistory([]);
+              }}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Floating Bottom Dock: Apple Frosted Mobile Tab Bar */}
+      <div className="mobile-dock-wrap">
+        <nav className="mobile-tab-bar" aria-label="Main Navigation">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`mobile-tab-btn ${active ? 'active' : ''}`}
+                onClick={() => {
+                  triggerHaptic('light');
+                  setActiveTab(item.id);
                 }}
               >
-                <Loader2 size={24} className="spin-animation" color="var(--primary)" />
-                <div>
-                  <h4 style={{ fontSize: '15px', color: 'var(--text-primary)' }}>
-                    Analyzing stream formats & resolutions...
-                  </h4>
-                  <p style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-                    Decrypting high-speed video streams via multi-threaded engine.
-                  </p>
-                </div>
-              </div>
-            )}
+                <Icon size={20} strokeWidth={active ? 2.4 : 2} />
+                <span>{item.label}</span>
+                {item.badge && item.badge > 0 ? (
+                  <span className="tab-dot-badge">{item.badge}</span>
+                ) : null}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
 
-            {/* Video Preview Card */}
-            {videoMetadata && !isAnalyzing && (
-              <VideoPreview
-                metadata={videoMetadata}
-                downloadFolder={settings.downloadFolder}
-                onChangeFolder={handleChangeFolder}
-                onStartDownload={handleStartDownload}
-                isElectron={isElectron}
-              />
-            )}
-
-            {/* Playlist Preview Card */}
-            {playlistMetadata && !isAnalyzing && (
-              <PlaylistView
-                playlist={playlistMetadata}
-                downloadFolder={settings.downloadFolder}
-                onEnqueueBatch={(requests) => {
-                  handleEnqueueBatch(requests);
-                  setActiveTab('queue');
-                }}
-                onClose={() => setPlaylistMetadata(null)}
-              />
-            )}
-
-            {!videoMetadata && !playlistMetadata && !isAnalyzing && (
-              <div
-                className="solid-card"
-                style={{
-                  textAlign: 'center',
-                  padding: '50px 20px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  gap: '12px',
-                }}
-              >
-                <div
-                  style={{
-                    width: '48px',
-                    height: '48px',
-                    borderRadius: 'var(--radius-lg)',
-                    backgroundColor: 'var(--primary-subtle)',
-                    color: 'var(--primary)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Sparkles size={22} />
-                </div>
-                <h3 style={{ fontSize: '18px' }}>Paste Any YouTube URL or Search Above</h3>
-                <p style={{ color: 'var(--text-secondary)', fontSize: '13px', maxWidth: '440px', lineHeight: '1.6' }}>
-                  Download individual videos in up to 4K 60fps, extract 320kbps MP3 audio with album art, or paste an entire playlist to download in one click.
-                </p>
-              </div>
-            )}
-          </>
-        )}
-
-        {activeTab === 'search' && (
-          <SearchResults
-            search={search}
-            onFetchSuggestions={handleFetchSuggestions}
-            onPreview={handlePreviewItem}
-            onOpenInDownloader={handleOpenInDownloader}
-            onQuickDownload={handleQuickDownload}
-            defaultQuality={(settings.preferredVideoQuality || '1080p') as QuickQuality}
-            defaultAudioFormat={(settings.preferredAudioFormat || 'mp3') as QuickAudioFormat}
-          />
-        )}
-
-        {activeTab === 'batch' && (
-          <BatchDownloader
-            downloadFolder={settings.downloadFolder}
-            onChangeFolder={handleChangeFolder}
-            onEnqueueBatch={handleEnqueueBatch}
-            onSwitchToQueue={() => setActiveTab('queue')}
-            isElectron={isElectron}
-          />
-        )}
-
-        {activeTab === 'queue' && (
-          <DownloadQueue
-            downloads={downloads}
-            onCancelDownload={handleCancelDownload}
-            onRetryDownload={handleRetryDownload}
-            onRetryAllFailed={handleRetryAllFailed}
-            onClearCompleted={handleClearCompleted}
-            onOpenFile={handleOpenFile}
-            onOpenFolder={handleOpenDownloadsFolder}
-            isElectron={isElectron}
-          />
-        )}
-
-        {activeTab === 'history' && (
-          <HistoryList
-            history={history}
-            onOpenFile={handleOpenFile}
-            onOpenFolder={handleOpenDownloadsFolder}
-            onDeleteHistoryItem={handleDeleteHistoryItem}
-            onClearHistory={handleClearHistory}
-            isElectron={isElectron}
-          />
-        )}
-      </main>
-
-      {/* Watch-before-download preview player */}
-      {previewIndex !== null && search.results[previewIndex] && (
-        <VideoPlayerModal
-          item={search.results[previewIndex]}
-          index={previewIndex}
-          total={search.results.length}
-          onNavigate={handlePreviewNavigate}
-          onClose={() => setPreviewIndex(null)}
-          onQuickDownload={handleQuickDownload}
-          onOpenInDownloader={handleOpenInDownloader}
-          onOpenExternal={handleOpenExternal}
-          defaultQuality={(settings.preferredVideoQuality || '1080p') as QuickQuality}
-          defaultAudioFormat={(settings.preferredAudioFormat || 'mp3') as QuickAudioFormat}
+      {/* Single Persistent Live Stream / Offline Player (never unmounts on minimize/expand!) */}
+      {playerSession && (
+        <LiveStreamPlayer
+          session={playerSession}
+          minimized={playerMinimized}
+          onMinimize={() => setPlayerMinimized(true)}
+          onExpand={() => setPlayerMinimized(false)}
+          onClose={closePlayer}
+          onResolveStream={handleResolveStream}
+          onDownloadVideo={(sess) => {
+            setPlayerMinimized(true);
+            handleAnalyze(sess.url);
+          }}
+          onDownloadAudio={(sess) => {
+            handleStartDownload({
+              id: `${sess.id}-${Date.now()}`,
+              url: sess.url,
+              title: sess.title,
+              thumbnail: sess.thumbnail,
+              channel: sess.uploader,
+              platform: sess.platform,
+              formatType: 'audio',
+              quality: settings.preferredAudioFormat || 'mp3',
+              audioFormat: (settings.preferredAudioFormat || 'mp3') as any,
+              outputPath: settings.downloadFolder,
+              embedThumbnail: settings.embedThumbnailDefault,
+              saveToLibrary: settings.saveToOfflineLibraryDefault !== false,
+            });
+          }}
         />
       )}
 
-      {/* Batch Completion ZIP Modal */}
+      {/* Analyzing Loader Overlay */}
+      {isAnalyzing && (
+        <div className="sheet-backdrop">
+          <div className="apple-sheet" style={{ maxWidth: '380px', alignItems: 'center', textAlign: 'center', padding: '28px 24px' }}>
+            <Loader2 size={32} className="spin-animation" color="var(--accent)" />
+            <h3 style={{ fontSize: '17px' }}>Fetching Formats &amp; Streams...</h3>
+            <p style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
+              Extracting HD video, audio, and watermark-free sources.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Apple Bottom Sheet Format Picker */}
+      {sheetMetadata && (
+        <DownloadSheet
+          metadata={sheetMetadata}
+          downloadFolder={settings.downloadFolder}
+          defaultVideoQuality={settings.preferredVideoQuality || '1080p'}
+          defaultAudioFormat={settings.preferredAudioFormat || 'mp3'}
+          embedThumbnailDefault={settings.embedThumbnailDefault}
+          saveToOfflineLibraryDefault={settings.saveToOfflineLibraryDefault !== false}
+          isElectron={isElectron}
+          onChangeFolder={handleChangeFolder}
+          onStartDownload={(req) => handleStartDownload(req, { switchToQueue: true })}
+          onPlayNow={handlePlayFromMetadata}
+          onOpenPricing={() => {
+            setSheetMetadata(null);
+            openLanding('pricing');
+          }}
+          onClose={() => setSheetMetadata(null)}
+        />
+      )}
+
+      {/* Playlist Sheet */}
+      {playlistMetadata && (
+        <div className="sheet-backdrop" onClick={() => setPlaylistMetadata(null)}>
+          <div className="apple-sheet" style={{ maxWidth: '640px' }} onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <PlaylistView
+              playlist={playlistMetadata}
+              downloadFolder={settings.downloadFolder}
+              onEnqueueBatch={handleEnqueueBatch}
+              onClose={() => setPlaylistMetadata(null)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Batch ZIP Modal */}
       {batchZipPrompt && (
         <BatchZipModal
           isOpen={batchZipPrompt.isOpen}
@@ -696,12 +913,12 @@ export const App: React.FC = () => {
           outputFolder={batchZipPrompt.outputFolder}
           onClose={() => setBatchZipPrompt(null)}
           onCreateZip={(req) => clientService.createZip(req)}
-          onOpenFolder={handleOpenDownloadsFolder}
+          onOpenFolder={() => clientService.openFolder(settings.downloadFolder)}
           isElectron={isElectron}
         />
       )}
 
-      {/* Settings Modal */}
+      {/* Settings Sheet */}
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
@@ -716,13 +933,13 @@ export const App: React.FC = () => {
         isInstallingFfmpeg={isInstallingFfmpeg}
       />
 
-      {/* Toasts */}
+      {/* Dynamic-Island Style Floating Toasts */}
       <div className="toast-container">
         {toasts.map((t) => (
           <div key={t.id} className="toast-msg">
             {t.type === 'success' && <CheckCircle2 size={16} color="var(--success)" />}
             {t.type === 'error' && <AlertCircle size={16} color="var(--danger)" />}
-            {t.type === 'info' && <Info size={16} color="var(--primary)" />}
+            {t.type === 'info' && <Info size={16} color="var(--accent)" />}
             <span>{t.message}</span>
           </div>
         ))}

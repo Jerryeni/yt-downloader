@@ -1,3 +1,5 @@
+import { PlatformId } from './platforms';
+
 export interface VideoFormat {
   formatId: string;
   formatNote?: string;
@@ -26,6 +28,9 @@ export interface VideoMetadata {
   uploadDate?: string;
   thumbnail: string;
   description?: string;
+  platform?: PlatformId;
+  isLive?: boolean;
+  directStreamUrl?: string;
   videoFormats: VideoFormat[];
   audioFormats: VideoFormat[];
   subtitles: Array<{ lang: string; name: string }>;
@@ -41,6 +46,8 @@ export interface SearchResultItem {
   thumbnail: string;
   viewCount?: number;
   isPlaylist?: boolean;
+  isLive?: boolean;
+  platform?: PlatformId;
   itemCount?: number;
 }
 
@@ -53,9 +60,10 @@ export interface SearchSuggestion {
 
 export interface SearchFilterOptions {
   query: string;
-  filterType?: 'all' | 'video' | 'playlist';
+  filterType?: 'all' | 'video' | 'playlist' | 'live' | 'movie' | 'music';
   duration?: 'any' | 'short' | 'medium' | 'long';
-  sortBy?: 'relevance' | 'date' | 'views';
+  sortBy?: 'relevance' | 'date' | 'views' | 'longest';
+  uploadDate?: 'any' | 'today' | 'week' | 'month';
   page?: number;
   pageSize?: number;
 }
@@ -64,6 +72,14 @@ export interface SearchResponse {
   results: SearchResultItem[];
   hasMore: boolean;
   page: number;
+}
+
+export interface DiscoverSection {
+  id: string;
+  title: string;
+  subtitle: string;
+  badge?: string;
+  items: SearchResultItem[];
 }
 
 export interface PlaylistItem {
@@ -79,6 +95,7 @@ export interface PlaylistMetadata {
   id: string;
   title: string;
   uploader: string;
+  platform?: PlatformId;
   itemCount: number;
   items: PlaylistItem[];
 }
@@ -89,14 +106,18 @@ export interface DownloadRequest {
   title: string;
   thumbnail: string;
   channel?: string;
+  platform?: PlatformId;
   formatType: 'video' | 'audio';
-  quality: string; // 'best', '4k', '1440p', '1080p', '720p', '480p', 'mp3-320k', 'mp3-192k', 'm4a', 'flac', 'wav'
+  quality: string; // 'best', '2160p', '1440p', '1080p', '720p', '480p', '360p', 'mp3', 'm4a', 'flac', 'wav'
   formatId?: string;
   audioFormat?: 'mp3' | 'm4a' | 'flac' | 'wav';
   outputPath: string;
   embedSubtitles?: boolean;
   subtitleLang?: string;
   embedThumbnail?: boolean;
+  clipStart?: string; // e.g. "00:15"
+  clipEnd?: string;   // e.g. "01:30"
+  saveToLibrary?: boolean;
   batchId?: string;
   batchTitle?: string;
   itemIndex?: number;
@@ -109,6 +130,10 @@ export interface DownloadProgress {
   url: string;
   title: string;
   thumbnail: string;
+  channel?: string;
+  platform?: PlatformId;
+  formatType?: 'video' | 'audio';
+  quality?: string;
   percent: number;
   speed: string;
   eta: string;
@@ -116,6 +141,10 @@ export interface DownloadProgress {
   totalBytes: string;
   status: DownloadStatus;
   filePath?: string;
+  downloadUrl?: string;
+  fileName?: string;
+  mimeType?: string;
+  fileSizeBytes?: number;
   error?: string;
   startedAt: number;
   completedAt?: number;
@@ -126,14 +155,34 @@ export interface DownloadProgress {
 
 export interface DownloadHistoryItem {
   id: string;
+  url?: string;
   title: string;
   channel: string;
   thumbnail: string;
+  platform?: PlatformId;
   completedAt: number;
   filePath: string;
   fileSize: string;
+  fileSizeBytes?: number;
   formatType: 'video' | 'audio';
   quality: string;
+  offlineSaved?: boolean;
+  mimeType?: string;
+  durationFormatted?: string;
+}
+
+export interface StreamResolveResult {
+  streamUrl: string;
+  proxiedUrl: string;
+  mimeType: string;
+  isHls: boolean;
+  isLive: boolean;
+  title: string;
+  uploader: string;
+  thumbnail: string;
+  duration: number;
+  platform: PlatformId;
+  embedUrl?: string;
 }
 
 export interface AppSettings {
@@ -145,6 +194,8 @@ export interface AppSettings {
   preferredAudioFormat: string;
   embedThumbnailDefault: boolean;
   autoCheckBinaryUpdates: boolean;
+  serverUrl?: string;
+  saveToOfflineLibraryDefault?: boolean;
 }
 
 export interface BinaryStatus {
@@ -190,6 +241,10 @@ export interface ElectronAPI {
 export interface ZipFileItem {
   filePath: string;
   entryName: string;
+  jobId?: string;
+  url?: string;
+  formatType?: 'video' | 'audio';
+  quality?: string;
 }
 
 export interface CreateZipRequest {
