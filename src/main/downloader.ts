@@ -577,7 +577,7 @@ export class DownloadEngine extends EventEmitter {
       rawError.includes('You have requested merging of multiple formats but ffmpeg is not installed') ||
       rawError.includes('ffmpeg is not installed')
     ) {
-      return 'Media converter (ffmpeg) is missing. Clipvo will install it automatically - click Retry in a moment.';
+      return 'Media converter (ffmpeg) is missing. SaveVelt will install it automatically - click Retry in a moment.';
     }
     if (rawError.includes('Conversion failed') || rawError.includes('Unable to embed using ffprobe & ffmpeg')) {
       return 'Postprocessing error: failed to merge the audio and video streams.';

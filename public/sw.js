@@ -1,5 +1,5 @@
-// Service Worker for Clipvo PWA — Offline Shell + Direct Stream Passthrough
-const CACHE_NAME = 'clipvo-shell-v2';
+// Service Worker for SaveVelt PWA — Offline Shell + Direct Stream Passthrough
+const CACHE_NAME = 'savevelt-shell-v2';
 const SHELL_ASSETS = ['/', '/index.html', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

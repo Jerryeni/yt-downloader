@@ -1,16 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <rect width="512" height="512" rx="120" fill="#090A0D"/>
   <rect x="10" y="10" width="492" height="492" rx="110" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="4"/>
-  <!-- Minimalist geometric 'C' aperture -->
+  <!-- Pure white downward save stem -->
   <path
-    d="M342 156C318 134 286 122 252 122C178 122 118 182 118 256C118 330 178 390 252 390C286 390 318 378 342 356"
+    d="M256 124V242"
+    stroke="#FFFFFF"
+    stroke-width="40"
+    stroke-linecap="round"
+  />
+  <!-- Iconic Emerald 'V' velvet/vault chevron -->
+  <path
+    d="M142 184L256 312L370 184"
     stroke="#1ED760"
     stroke-width="44"
     stroke-linecap="round"
+    stroke-linejoin="round"
   />
-  <!-- Rounded Play chevron nested inside the 'C' -->
+  <!-- Minimal Vault base dock bar -->
   <path
-    d="M232 204C232 195.8 240.9 190.7 248 194.8L334 246.8C340.8 250.9 340.8 261.1 334 265.2L248 317.2C240.9 321.3 232 316.2 232 308V204Z"
-    fill="#FFFFFF"
+    d="M162 378H350"
+    stroke="#FFFFFF"
+    stroke-opacity="0.92"
+    stroke-width="34"
+    stroke-linecap="round"
   />
 </svg>

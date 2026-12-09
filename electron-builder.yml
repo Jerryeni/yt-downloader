@@ -1,6 +1,6 @@
-appId: app.clipvo.desktop
-productName: Clipvo
-copyright: "Copyright © 2026 Clipvo"
+appId: com.savevelt.desktop
+productName: SaveVelt
+copyright: "Copyright © 2026 SaveVelt"
 directories:
   output: release
   buildResources: build

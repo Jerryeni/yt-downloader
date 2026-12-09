@@ -19,10 +19,12 @@ import {
   WifiOff,
   Radio,
   ExternalLink,
+  ChevronDown,
 } from 'lucide-react';
 import { FEATURED_PLATFORMS } from '../../../shared/platforms';
+import { SEO_PAGES, getSeoPageForPath } from '../../../shared/seo';
 import { triggerHaptic } from '../services/nativeBridge';
-import { ClipvoLogo } from './ClipvoLogo';
+import { SaveVeltLogo } from './SaveVeltLogo';
 
 interface LandingPageProps {
   theme: 'light' | 'dark';
@@ -37,9 +39,9 @@ const LEGAL_CONTENT: Record<LegalDocKey, { title: string; body: string[] }> = {
   terms: {
     title: 'Terms of Service',
     body: [
-      'Clipvo provides personal media organization, format conversion, clip trimming, live stream playback, and offline vault software.',
-      'You agree to use Clipvo solely for content you own, content licensed under Creative Commons or public domain, or content you have explicit permission to save under applicable fair-use laws.',
-      'Clipvo does not bypass DRM or access paywalled streaming platforms. Pro subscriptions can be cancelled at any time.',
+      'SaveVelt provides personal media organization, format conversion, clip trimming, live stream playback, and offline vault software.',
+      'You agree to use SaveVelt solely for content you own, content licensed under Creative Commons or public domain, or content you have explicit permission to save under applicable fair-use laws.',
+      'SaveVelt does not bypass DRM or access paywalled streaming platforms. Pro subscriptions can be cancelled at any time.',
     ],
   },
   privacy: {
@@ -53,15 +55,15 @@ const LEGAL_CONTENT: Record<LegalDocKey, { title: string; body: string[] }> = {
   fairuse: {
     title: 'Fair Use & Owned-Content Policy',
     body: [
-      'Clipvo is built for creators backing up their own content, editors trimming licensed clips, students archiving open lectures for offline study, and listeners saving Creative Commons media.',
+      'SaveVelt is built for creators backing up their own content, editors trimming licensed clips, students archiving open lectures for offline study, and listeners saving Creative Commons media.',
       'Users are responsible for ensuring they hold the rights to archive or convert any media processed.',
     ],
   },
   dmca: {
     title: 'DMCA Takedown Policy',
     body: [
-      'Clipvo respects intellectual property rights globally and responds promptly to valid DMCA takedown requests.',
-      'Rights holders may request permanent URL or domain blocklisting by emailing legal@clipvo.app with the copyrighted work details and exact URL(s). Verified requests are processed within 24–48 hours.',
+      'SaveVelt respects intellectual property rights globally and responds promptly to valid DMCA takedown requests.',
+      'Rights holders may request permanent URL or domain blocklisting by emailing legal@savevelt.com with the copyrighted work details and exact URL(s). Verified requests are processed within 24–48 hours.',
     ],
   },
 };
@@ -81,7 +83,32 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [legalDoc, setLegalDoc] = useState<LegalDocKey | null>(null);
   const [showIosGuide, setShowIosGuide] = useState(false);
   const [checkoutPlan, setCheckoutPlan] = useState<{ name: string; price: string } | null>(null);
+  const [currentPath, setCurrentPath] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
+  const [openFaq, setOpenFaq] = useState<number | null>(0);
   const rootRef = useRef<HTMLDivElement | null>(null);
+
+  const seoPage = getSeoPageForPath(currentPath);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    document.title = seoPage.title;
+    const onPopState = () => setCurrentPath(window.location.pathname);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [seoPage.title]);
+
+  const handleNavigateSeo = (e: React.MouseEvent<HTMLAnchorElement>, slug: string) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (typeof window !== 'undefined') {
+      window.history.pushState({}, '', slug);
+      setCurrentPath(slug);
+      setOpenFaq(0);
+      rootRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
   const apkUrl =
     (import.meta as any).env?.VITE_ANDROID_APK_URL ||
@@ -136,8 +163,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       <header className="ed-nav">
         <div className="ed-nav-inner">
           <a href="#top" className="ed-brand" onClick={(e) => { e.preventDefault(); rootRef.current?.scrollTo({ top: 0, behavior: 'smooth' }); }}>
-            <ClipvoLogo size={32} />
-            <span className="ed-brand-name">Clipvo</span>
+            <SaveVeltLogo size={32} />
+            <span className="ed-brand-name">SaveVelt</span>
           </a>
 
           <nav className="ed-nav-links">
@@ -181,13 +208,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <section className="ed-hero">
           <div className="ed-hero-copy">
             <h1 className="ed-hero-title">
-              Every video. Every track.
-              <span className="ed-hero-title-muted"> Yours offline.</span>
+              {seoPage.h1Line1} {seoPage.h1Line2}
+              <span className="ed-hero-title-muted"> {seoPage.h1Accent}</span>
             </h1>
 
-            <p className="ed-hero-sub">
-              4K saves, frame-accurate clip cuts, and lossless audio across 1,000+ platforms. Zero popups.
-            </p>
+            <p className="ed-hero-sub">{seoPage.heroSubhead}</p>
 
             <div className="ed-hero-actions">
               <button
@@ -658,7 +683,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 className="ed-cta-pro full"
                 onClick={() =>
                   setCheckoutPlan({
-                    name: `Clipvo Pro (${billing === 'yearly' ? 'Yearly' : 'Monthly'})`,
+                    name: `SaveVelt Pro (${billing === 'yearly' ? 'Yearly' : 'Monthly'})`,
                     price: billing === 'yearly' ? '$47.88 / year' : '$6.99 / month',
                   })
                 }
@@ -691,14 +716,61 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* ============================================================
-            CLEAN LEGAL, FAIR-USE & DMCA FOOTER
+            CONCISE FAQ SECTION (Synced 1:1 with JSON-LD FAQPage Schema)
+           ============================================================ */}
+        <section className="ed-section" id="faq" data-reveal>
+          <div className="ed-section-head">
+            <span className="ed-kicker">QUESTIONS</span>
+            <h2 className="ed-h2">Quick answers.</h2>
+          </div>
+
+          <div className="ed-faq-list">
+            {seoPage.faqs.map((faq, idx) => {
+              const isOpen = openFaq === idx;
+              return (
+                <div key={faq.question} className={`ed-faq-item ${isOpen ? 'open' : ''}`}>
+                  <button
+                    type="button"
+                    className="ed-faq-trigger"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenFaq(isOpen ? null : idx)}
+                  >
+                    <span>{faq.question}</span>
+                    <ChevronDown size={16} className="ed-faq-chevron" />
+                  </button>
+                  {isOpen && <p className="ed-faq-answer">{faq.answer}</p>}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* ============================================================
+            CLEAN LEGAL, FAIR-USE, CRAWLABLE TOOL LINKS & DMCA FOOTER
            ============================================================ */}
         <footer className="ed-footer">
+          <nav className="ed-tool-links" aria-label="SaveVelt Media Tools">
+            {SEO_PAGES.filter((p) => p.slug !== '/').map((tool) => (
+              <a
+                key={tool.slug}
+                href={tool.slug}
+                className={`ed-tool-pill ${currentPath === tool.slug ? 'active' : ''}`}
+                onClick={(e) => handleNavigateSeo(e, tool.slug)}
+              >
+                {tool.shortLabel}
+              </a>
+            ))}
+          </nav>
+
           <div className="ed-footer-row">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <ClipvoLogo size={26} />
-              <strong style={{ fontSize: '15px', letterSpacing: '-0.02em' }}>Clipvo</strong>
-            </div>
+            <a
+              href="/"
+              onClick={(e) => handleNavigateSeo(e, '/')}
+              style={{ display: 'flex', alignItems: 'center', gap: '8px', textDecoration: 'none', color: 'inherit' }}
+            >
+              <SaveVeltLogo size={26} />
+              <strong style={{ fontSize: '15px', letterSpacing: '-0.02em' }}>SaveVelt</strong>
+            </a>
 
             <div className="ed-footer-links">
               <button type="button" onClick={() => setLegalDoc('terms')}>Terms</button>
@@ -708,7 +780,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           </div>
           <div className="ed-footer-note">
-            © {new Date().getFullYear()} Clipvo · Creator Clip Studio &amp; Offline Media Vault. Non-DRM fair-use &amp; personal backup software.
+            © {new Date().getFullYear()} SaveVelt · Creator Clip Studio &amp; Offline Media Vault. Non-DRM fair-use &amp; personal backup software.
           </div>
         </footer>
       </main>

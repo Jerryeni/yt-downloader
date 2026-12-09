@@ -59,7 +59,7 @@ export const SponsoredCard: React.FC<SponsoredCardProps> = ({
               textOverflow: 'ellipsis',
             }}
           >
-            Go <strong style={{ color: 'var(--text-primary)' }}>Clipvo Pro</strong> for ad-free 4K &amp; unlimited clips
+            Go <strong style={{ color: 'var(--text-primary)' }}>SaveVelt Pro</strong> for ad-free 4K &amp; unlimited clips
           </span>
         </div>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px', fontWeight: 700, color: 'var(--accent)', flexShrink: 0 }}>

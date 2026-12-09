@@ -59,7 +59,7 @@ export function isNativeMobile(): boolean {
   return p === 'capacitor-ios' || p === 'capacitor-android';
 }
 
-const SERVER_URL_STORAGE_KEY = 'clipvo_server_url';
+const SERVER_URL_STORAGE_KEY = 'savevelt_server_url';
 
 export function getServerBaseUrl(): string {
   if (typeof window === 'undefined') return '';
@@ -148,7 +148,7 @@ function blobToBase64(blob: Blob): Promise<string> {
 
 /**
  * Saves a media Blob to device storage:
- * - Capacitor Android/iOS: writes to Documents/Clipvo and optionally opens system Share/Save sheet.
+ * - Capacitor Android/iOS: writes to Documents/SaveVelt and optionally opens system Share/Save sheet.
  * - Mobile / Desktop Browser: triggers clean file download or Web Share API.
  */
 export async function saveBlobToDevice(
@@ -163,7 +163,7 @@ export async function saveBlobToDevice(
     try {
       const base64 = await blobToBase64(blob);
       const written = await cap.Plugins.Filesystem.writeFile({
-        path: `Clipvo/${fileName}`,
+        path: `SaveVelt/${fileName}`,
         data: base64,
         directory: 'DOCUMENTS',
         recursive: true,

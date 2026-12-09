@@ -521,7 +521,7 @@ export const clientService = {
     if (isElectron) {
       return await window.electronAPI.updateYtDlp();
     }
-    return { success: true, message: 'Managed automatically on your Clipvo server' };
+    return { success: true, message: 'Managed automatically on your SaveVelt server' };
   },
 
   onBinaryStatus(callback: (status: BinaryStatus) => void): () => void {
@@ -535,7 +535,7 @@ export const clientService = {
     if (isElectron) {
       return await window.electronAPI.installFfmpeg();
     }
-    return { success: true, message: 'Managed automatically on your Clipvo server' };
+    return { success: true, message: 'Managed automatically on your SaveVelt server' };
   },
 
   async readClipboard(): Promise<string> {

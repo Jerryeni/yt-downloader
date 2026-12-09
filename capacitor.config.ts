@@ -1,5 +1,5 @@
 /**
- * Capacitor Hybrid Configuration for Clipvo (iOS & Android)
+ * Capacitor Hybrid Configuration for SaveVelt (iOS & Android)
  *
  * Builds the exact same React/Vite bundle (`dist/renderer`) into a native
  * Android APK and iOS app with native Status Bar, Splash Screen, Haptics,
@@ -7,8 +7,8 @@
  */
 
 const config = {
-  appId: 'app.clipvo.mobile',
-  appName: 'Clipvo',
+  appId: 'com.savevelt.mobile',
+  appName: 'SaveVelt',
   webDir: 'dist/renderer',
   bundledWebRuntime: false,
   server: {

@@ -4,7 +4,7 @@ import fs from 'fs';
 import { AppSettings, DownloadHistoryItem } from '../shared/types';
 
 const defaultSettings: AppSettings = {
-  downloadFolder: path.join(app.getPath('downloads'), 'Clipvo'),
+  downloadFolder: path.join(app.getPath('downloads'), 'SaveVelt'),
   maxConcurrentDownloads: 3,
   theme: 'dark',
   autoDetectClipboard: true,

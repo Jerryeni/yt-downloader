@@ -1,9 +1,9 @@
 {
-  "name": "clipvo",
+  "name": "savevelt",
   "version": "2.0.0",
-  "description": "Clipvo — Minimalist multi-platform media studio, clip trimmer, live player, and offline vault for Mobile (Capacitor/PWA), Web, and Desktop",
+  "description": "SaveVelt — Minimalist multi-platform media studio, clip trimmer, live player, and offline vault for Mobile (Capacitor/PWA), Web, and Desktop",
   "main": "dist/main/main.js",
-  "author": "Clipvo Team",
+  "author": "SaveVelt Team",
   "license": "MIT",
   "private": true,
   "scripts": {
@@ -19,8 +19,8 @@
     "cap:sync": "npm run build:renderer && npx cap sync",
     "cap:android": "npm run build:renderer && npx cap sync android && npx cap open android",
     "cap:ios": "npm run build:renderer && npx cap sync ios && npx cap open ios",
-    "docker:build": "docker build -t clipvo-server .",
-    "docker:run": "docker run -p 3000:3000 clipvo-server",
+    "docker:build": "docker build -t savevelt-server .",
+    "docker:run": "docker run -p 3000:3000 savevelt-server",
     "pack": "npm run build && electron-builder --dir",
     "dist": "npm run build && electron-builder",
     "dist:mac": "npm run build && electron-builder --mac",

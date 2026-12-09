@@ -14,6 +14,13 @@ import {
   formatBytes,
   sanitizeFilename,
 } from './jobManager';
+import { buildAdsTxt, buildRobotsTxt, buildSitemapXml, renderSeoHtml } from './seoRenderer';
+import {
+  getCommonNetworkArgs,
+  getYouTubeArgs,
+  isYouTubeBotOrAuthError,
+  YtClientProfile,
+} from './ytArgs';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -68,10 +75,41 @@ function rateLimit(maxPerMinute: number) {
 const locator = new BinaryLocator();
 const jobManager = new ServerJobManager(locator);
 
-// Serve built web/PWA client
+// Technical SEO endpoints (robots.txt, dynamic sitemap.xml, ads.txt)
+app.get('/robots.txt', (_req, res) => {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(buildRobotsTxt());
+});
+
+app.get('/sitemap.xml', (_req, res) => {
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(buildSitemapXml());
+});
+
+app.get('/ads.txt', (_req, res) => {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(buildAdsTxt());
+});
+
+// Serve built web/PWA static assets with strong cache headers; HTML routes use dynamic SEO injection below.
 const clientDist = path.join(__dirname, '../renderer');
 if (fs.existsSync(clientDist)) {
-  app.use(express.static(clientDist));
+  app.use(
+    express.static(clientDist, {
+      index: false,
+      maxAge: '7d',
+      setHeaders: (res, filePath) => {
+        if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (filePath.endsWith('sw.js') || filePath.endsWith('manifest.json')) {
+          res.setHeader('Cache-Control', 'public, max-age=3600');
+        }
+      },
+    })
+  );
 }
 
 function formatDuration(seconds: number): string {
@@ -110,15 +148,10 @@ function parseSuggestPayload(text: string): string[] {
 
 async function runYtDlpJson(args: string[], timeoutMs = 45_000): Promise<any> {
   const ytDlp = await locator.getYtDlp();
-  if (process.env.YTDLP_PROXY) {
-    args = ['--proxy', process.env.YTDLP_PROXY, ...args];
-  }
-  if (process.env.YTDLP_COOKIES && fs.existsSync(process.env.YTDLP_COOKIES)) {
-    args = ['--cookies', process.env.YTDLP_COOKIES, ...args];
-  }
+  const finalArgs = [...getCommonNetworkArgs(), ...args];
 
   return new Promise((resolve, reject) => {
-    const proc = spawn(ytDlp, args);
+    const proc = spawn(ytDlp, finalArgs);
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => {
@@ -147,6 +180,42 @@ async function runYtDlpJson(args: string[], timeoutMs = 45_000): Promise<any> {
       }
     });
   });
+}
+
+/**
+ * Resilient multi-client yt-dlp JSON runner.
+ * On YouTube, automatically retries with datacenter-resilient mobile/TV clients
+ * (android_vr, tv, ios) if the default client hits a server IP challenge.
+ */
+async function runYtDlpJsonResilient(
+  baseArgs: string[],
+  safeUrl: string,
+  platform: string,
+  timeoutMs = 40_000
+): Promise<any> {
+  if (platform !== 'youtube') {
+    return runYtDlpJson([...baseArgs, '--', safeUrl], timeoutMs);
+  }
+
+  const profiles: YtClientProfile[] = ['default', 'mobile_vr', 'tv_ios'];
+  let lastError: any = null;
+
+  for (const profile of profiles) {
+    try {
+      return await runYtDlpJson([...baseArgs, ...getYouTubeArgs(profile), '--', safeUrl], timeoutMs);
+    } catch (err: any) {
+      lastError = err;
+      if (!isYouTubeBotOrAuthError(err?.message || '')) {
+        throw err;
+      }
+    }
+  }
+
+  throw new Error(
+    isYouTubeBotOrAuthError(lastError?.message || '')
+      ? 'Stream server is temporarily rate-limited on this video. Switching to instant playback.'
+      : lastError?.message || 'Unable to load media metadata right now.'
+  );
 }
 
 // Health & Engine Status
@@ -493,27 +562,11 @@ app.post('/api/analyze', rateLimit(60), async (req, res) => {
       safeUrl.includes('/playlist?') ||
       safeUrl.includes('/sets/');
 
-    const args = isPlaylist
-      ? [
-          '--dump-single-json',
-          '--flat-playlist',
-          '--no-warnings',
-          '--skip-download',
-          ...(platform === 'youtube' ? ['--js-runtimes', `node:${process.execPath}`] : []),
-          '--',
-          safeUrl,
-        ]
-      : [
-          '--dump-single-json',
-          '--no-warnings',
-          '--no-playlist',
-          '--skip-download',
-          ...(platform === 'youtube' ? ['--js-runtimes', `node:${process.execPath}`] : []),
-          '--',
-          safeUrl,
-        ];
+    const baseArgs = isPlaylist
+      ? ['--dump-single-json', '--flat-playlist', '--no-warnings', '--skip-download']
+      : ['--dump-single-json', '--no-warnings', '--no-playlist', '--skip-download'];
 
-    const raw = await runYtDlpJson(args, 40_000);
+    const raw = await runYtDlpJsonResilient(baseArgs, safeUrl, platform, 40_000);
 
     if (isPlaylist || (raw._type === 'playlist' && Array.isArray(raw.entries) && raw.entries.length > 1)) {
       const items = (raw.entries || []).map((e: any, idx: number) => ({
@@ -635,30 +688,43 @@ app.post('/api/analyze', rateLimit(60), async (req, res) => {
   }
 });
 
-// 5-minute in-memory cache of resolved yt-dlp single-video metadata so
+// 15-minute in-memory cache + in-flight deduplication so
 // /api/analyze -> /api/stream -> /api/live-play starts playback instantaneously!
 const resolvedEntryCache = new Map<string, { expiresAt: number; entry: any }>();
+const inFlightResolves = new Map<string, Promise<any>>();
 
 async function resolveVideoEntry(safeUrl: string, platform: string): Promise<any> {
   const cached = resolvedEntryCache.get(safeUrl);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.entry;
   }
-  const raw = await runYtDlpJson(
-    [
-      '--dump-single-json',
-      '--no-warnings',
-      '--no-playlist',
-      '--skip-download',
-      ...(platform === 'youtube' ? ['--js-runtimes', `node:${process.execPath}`] : []),
-      '--',
+
+  const existingPromise = inFlightResolves.get(safeUrl);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const promise = (async () => {
+    const raw = await runYtDlpJsonResilient(
+      ['--dump-single-json', '--no-warnings', '--no-playlist', '--skip-download'],
       safeUrl,
-    ],
-    45_000
-  );
-  const entry = raw._type === 'playlist' && raw.entries?.[0] ? raw.entries[0] : raw;
-  resolvedEntryCache.set(safeUrl, { expiresAt: Date.now() + 5 * 60 * 1000, entry });
-  return entry;
+      platform,
+      40_000
+    );
+    const entry = raw._type === 'playlist' && raw.entries?.[0] ? raw.entries[0] : raw;
+    resolvedEntryCache.set(safeUrl, { expiresAt: Date.now() + 15 * 60 * 1000, entry });
+    if (entry.webpage_url) {
+      resolvedEntryCache.set(entry.webpage_url, { expiresAt: Date.now() + 15 * 60 * 1000, entry });
+    }
+    return entry;
+  })();
+
+  inFlightResolves.set(safeUrl, promise);
+  try {
+    return await promise;
+  } finally {
+    inFlightResolves.delete(safeUrl);
+  }
 }
 
 // Resolve In-App Live / Direct Playable Stream URL for ANY platform
@@ -666,46 +732,71 @@ app.post('/api/stream', rateLimit(60), async (req, res) => {
   try {
     const safeUrl = assertSafePublicUrl(req.body?.url);
     const platform = detectPlatformId(safeUrl);
-    const entry = await resolveVideoEntry(safeUrl, platform);
-    const formats: any[] = Array.isArray(entry.formats) ? entry.formats : [];
 
-    // Prefer a direct single-file progressive MP4 with audio (TikTok, IG, FB, X, Vimeo).
-    const progressive = formats
-      .filter(
-        (f) =>
-          f.url &&
-          f.vcodec &&
-          f.vcodec !== 'none' &&
-          f.acodec &&
-          f.acodec !== 'none' &&
-          (f.ext === 'mp4' || f.protocol === 'https' || f.protocol === 'http')
-      )
-      .sort((a, b) => (b.height || 0) - (a.height || 0))[0];
+    try {
+      const entry = await resolveVideoEntry(safeUrl, platform);
+      const formats: any[] = Array.isArray(entry.formats) ? entry.formats : [];
 
-    const isLive = !!entry.is_live || entry.live_status === 'is_live';
-    const livePlayUrl = `/api/live-play?url=${encodeURIComponent(safeUrl)}`;
-    const proxiedUrl = progressive?.url
-      ? `/api/stream-proxy?url=${encodeURIComponent(progressive.url)}`
-      : livePlayUrl;
+      // Prefer a direct single-file progressive MP4 with audio (instant start & seeking!).
+      const progressive = formats
+        .filter(
+          (f) =>
+            f.url &&
+            f.vcodec &&
+            f.vcodec !== 'none' &&
+            f.acodec &&
+            f.acodec !== 'none' &&
+            f.protocol !== 'm3u8' &&
+            f.protocol !== 'm3u8_native' &&
+            (f.ext === 'mp4' || f.protocol === 'https' || f.protocol === 'http')
+        )
+        .sort((a, b) => (b.height || 0) - (a.height || 0))[0];
 
-    const embedUrl =
-      platform === 'youtube' && entry.id
-        ? `https://www.youtube.com/embed/${entry.id}?autoplay=1&rel=0&playsinline=1`
-        : undefined;
+      const isLive = !!entry.is_live || entry.live_status === 'is_live';
+      const livePlayUrl = `/api/live-play?url=${encodeURIComponent(safeUrl)}`;
+      const proxiedUrl = progressive?.url
+        ? `/api/stream-proxy?url=${encodeURIComponent(progressive.url)}`
+        : livePlayUrl;
 
-    res.json({
-      streamUrl: progressive?.url || livePlayUrl,
-      proxiedUrl,
-      mimeType: 'video/mp4',
-      isHls: false,
-      isLive,
-      title: entry.title || 'Live Stream',
-      uploader: entry.uploader || entry.channel || 'Creator',
-      thumbnail: entry.thumbnail || '',
-      duration: entry.duration || 0,
-      platform,
-      embedUrl,
-    });
+      const embedUrl =
+        platform === 'youtube' && entry.id
+          ? `https://www.youtube-nocookie.com/embed/${entry.id}?autoplay=1&rel=0&playsinline=1&modestbranding=1`
+          : undefined;
+
+      return res.json({
+        streamUrl: progressive?.url || livePlayUrl,
+        proxiedUrl,
+        mimeType: 'video/mp4',
+        isHls: false,
+        isLive,
+        title: entry.title || 'Live Stream',
+        uploader: entry.uploader || entry.channel || 'Creator',
+        thumbnail: entry.thumbnail || '',
+        duration: entry.duration || 0,
+        platform,
+        embedUrl,
+      });
+    } catch (extractErr: any) {
+      // Seamless zero-error fallback for YouTube when upstream IP is temporarily rate-limited
+      const ytMatch = safeUrl.match(/(?:[?&]v=|youtu\.be\/|\/(?:shorts|embed|live)\/)([A-Za-z0-9_-]{11})/);
+      if (platform === 'youtube' && ytMatch?.[1]) {
+        const ytId = ytMatch[1];
+        return res.json({
+          streamUrl: '',
+          proxiedUrl: '',
+          mimeType: 'video/mp4',
+          isHls: false,
+          isLive: false,
+          title: 'Now Playing',
+          uploader: 'SaveVelt Stream',
+          thumbnail: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+          duration: 0,
+          platform: 'youtube',
+          embedUrl: `https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&rel=0&playsinline=1&modestbranding=1`,
+        });
+      }
+      throw extractErr;
+    }
   } catch (err: any) {
     res.status(400).json({ error: err.message || 'Could not resolve stream' });
   }
@@ -810,6 +901,8 @@ app.get('/api/live-play', rateLimit(60), async (req, res) => {
     const ffArgs: string[] = [
       '-hide_banner',
       '-loglevel', 'error',
+      '-probesize', '64k',
+      '-analyzeduration', '500000',
       '-reconnect', '1',
       '-reconnect_streamed', '1',
       '-reconnect_delay_max', '3',
@@ -818,6 +911,8 @@ app.get('/api/live-play', rateLimit(60), async (req, res) => {
 
     if (audioStream?.url) {
       ffArgs.push(
+        '-probesize', '64k',
+        '-analyzeduration', '500000',
         '-reconnect', '1',
         '-reconnect_streamed', '1',
         '-reconnect_delay_max', '3',
@@ -832,7 +927,7 @@ app.get('/api/live-play', rateLimit(60), async (req, res) => {
       '-c:v', isAvc ? 'copy' : 'libx264',
       ...(isAvc ? [] : ['-preset', 'ultrafast', '-crf', '26']),
       '-c:a', audioStream?.ext === 'm4a' ? 'copy' : 'aac',
-      '-movflags', 'frag_keyframe+empty_moov+faststart',
+      '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
       '-f', 'mp4',
       'pipe:1'
     );
@@ -1027,7 +1122,7 @@ app.post('/api/create-zip', rateLimit(15), async (req, res) => {
     return res.status(404).json({ error: 'Downloaded files have expired from server cache. Re-download the batch to zip.' });
   }
 
-  const cleanArchive = sanitizeFilename(archiveName || 'Clipvo_Batch');
+  const cleanArchive = sanitizeFilename(archiveName || 'SaveVelt_Batch');
   const zipFilename = cleanArchive.toLowerCase().endsWith('.zip') ? cleanArchive : `${cleanArchive}.zip`;
 
   res.setHeader('Content-Type', 'application/zip');
@@ -1046,13 +1141,18 @@ app.post('/api/create-zip', rateLimit(15), async (req, res) => {
   await archive.finalize();
 });
 
-// SPA Fallback
-app.use((_req, res) => {
-  const indexHtml = path.join(clientDist, 'index.html');
-  if (fs.existsSync(indexHtml)) {
-    res.sendFile(indexHtml);
+// Dynamic SEO + SPA Fallback (injects route-specific <title>, OG/Twitter cards, JSON-LD & SSR fallback)
+app.use((req, res) => {
+  if (req.path.startsWith('/api/')) {
+    return res.status(404).json({ error: 'API endpoint not found' });
+  }
+  const html = renderSeoHtml(clientDist, req.path);
+  if (html) {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    res.send(html);
   } else {
-    res.send('Clipvo Server is active. Run "npm run build" to serve the mobile web app.');
+    res.send('SaveVelt Server is active. Run "npm run build" to serve the mobile web app.');
   }
 });
 
@@ -1068,7 +1168,7 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   }
 
   console.log(`\n======================================================`);
-  console.log(`⚡ Clipvo Multi-Platform Server v2.0 Ready!`);
+  console.log(`⚡ SaveVelt Multi-Platform Server v2.0 Ready!`);
   console.log(`💻 Local access:   http://localhost:${PORT}`);
   if (addresses.length > 0) {
     addresses.forEach((ip) => {

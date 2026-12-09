@@ -25,7 +25,7 @@ export interface OfflineMediaRecord {
   blob?: Blob;
 }
 
-const DB_NAME = 'clipvo_offline_vault';
+const DB_NAME = 'savevelt_offline_vault';
 const DB_VERSION = 1;
 const STORE_NAME = 'media_items';
 

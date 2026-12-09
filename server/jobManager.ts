@@ -4,6 +4,12 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import { promisify } from 'util';
+import {
+  getCommonNetworkArgs,
+  getYouTubeArgs,
+  isYouTubeBotOrAuthError,
+  YtClientProfile,
+} from './ytArgs';
 
 const execAsync = promisify(exec);
 
@@ -313,7 +319,7 @@ export class ServerJobManager extends EventEmitter {
     this.locator = locator;
     this.maxConcurrent = Math.min(Math.max(Number(process.env.MAX_CONCURRENT_JOBS) || 3, 1), 8);
     this.fileTtlMs = (Number(process.env.JOB_TTL_MINUTES) || 45) * 60 * 1000;
-    this.workRoot = path.join(os.tmpdir(), 'clipvo-jobs');
+    this.workRoot = path.join(os.tmpdir(), 'savevelt-jobs');
     fs.mkdirSync(this.workRoot, { recursive: true });
 
     // Periodic temp-file cleanup so server storage never fills up.
@@ -493,7 +499,7 @@ export class ServerJobManager extends EventEmitter {
     return raw.replace(/WARNING:.*?\n/g, '').trim().slice(0, 160) || 'Download failed.';
   }
 
-  private async runJob(req: ServerJobRequest): Promise<void> {
+  private async runJob(req: ServerJobRequest, ytProfile: YtClientProfile = 'default'): Promise<void> {
     const job = this.jobs.get(req.id);
     if (!job || this.cancelledIds.has(req.id)) return;
 
@@ -532,17 +538,10 @@ export class ServerJobManager extends EventEmitter {
       args.push('--concurrent-fragments', '4', '-N', '4');
     }
 
-    if (process.env.YTDLP_PROXY) {
-      args.push('--proxy', process.env.YTDLP_PROXY);
-    }
-    if (process.env.YTDLP_COOKIES && fs.existsSync(process.env.YTDLP_COOKIES)) {
-      args.push('--cookies', process.env.YTDLP_COOKIES);
-    }
+    args.push(...getCommonNetworkArgs());
 
     if (platform === 'youtube') {
-      // Let yt-dlp 2026 use its modern default clients (visionos/web) with Node JS runtime
-      // so all HD/4K resolutions (2160p, 1440p, 1080p, 720p, 480p, 360p) are available.
-      args.push('--js-runtimes', `node:${process.execPath}`);
+      args.push(...getYouTubeArgs(ytProfile));
     } else if (platform === 'tiktok') {
       // Request watermark-free TikTok streams when available.
       args.push('--extractor-args', 'tiktok:api_hostname=api22-normal-c-useast2a.tiktokv.com');
@@ -716,6 +715,18 @@ export class ServerJobManager extends EventEmitter {
           this.emitProgress(job);
         }
       } else {
+        // Auto-retry YouTube downloads with datacenter-resilient mobile/TV clients before failing!
+        if (platform === 'youtube' && isYouTubeBotOrAuthError(stderr)) {
+          const nextProfile: YtClientProfile | null =
+            ytProfile === 'default' ? 'mobile_vr' : ytProfile === 'mobile_vr' ? 'tv_ios' : null;
+          if (nextProfile) {
+            job.status = 'downloading';
+            job.speed = 'Switching mirror...';
+            this.emitProgress(job);
+            this.runJob(req, nextProfile);
+            return;
+          }
+        }
         job.status = 'error';
         job.error = this.sanitizeError(stderr);
         this.emitProgress(job);

@@ -8,12 +8,12 @@ export class ZipManager {
   /**
    * Resolve the destination to a real, writable absolute directory.
    *
-   * A relative path (e.g. "Downloads/Clipvo") would otherwise resolve
+   * A relative path (e.g. "Downloads/SaveVelt") would otherwise resolve
    * against the process CWD, which on Windows is the install directory under
    * C:\Program Files - not writable without elevation, so mkdir fails EPERM.
    */
   private resolveOutputFolder(requested?: string): string {
-    const fallback = path.join(app.getPath('downloads'), 'Clipvo');
+    const fallback = path.join(app.getPath('downloads'), 'SaveVelt');
     const candidate = requested && requested.trim() ? requested.trim() : fallback;
     const absolute = path.isAbsolute(candidate) ? candidate : fallback;
 
@@ -24,7 +24,7 @@ export class ZipManager {
     } catch {
       // Unwritable (permissions, read-only volume, removed drive): fall back to
       // the user's own Downloads folder, which is always writable.
-      const safe = path.join(app.getPath('downloads'), 'Clipvo');
+      const safe = path.join(app.getPath('downloads'), 'SaveVelt');
       fs.mkdirSync(safe, { recursive: true });
       return safe;
     }

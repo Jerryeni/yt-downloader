@@ -40,7 +40,7 @@ import { PlaylistView } from './components/PlaylistView';
 import { BatchZipModal } from './components/BatchZipModal';
 import { SettingsModal } from './components/SettingsModal';
 import { LandingPage } from './components/LandingPage';
-import { ClipvoLogo } from './components/ClipvoLogo';
+import { SaveVeltLogo } from './components/SaveVeltLogo';
 import { useSearchState } from './hooks/useSearchState';
 import { isNativeMobile } from './services/nativeBridge';
 import { formatProperFileName } from './utils/sanitize';
@@ -564,9 +564,9 @@ export const App: React.FC = () => {
       {/* Desktop Spotify × Apple Music Sidebar */}
       <aside className={`desktop-sidebar ${isMacElectron ? 'mac-electron' : ''}`}>
         <div className="sidebar-brand">
-          <ClipvoLogo size={36} />
+          <SaveVeltLogo size={36} />
           <div>
-            <div className="brand-title">Clipvo</div>
+            <div className="brand-title">SaveVelt</div>
             <div className="brand-sub">Media Studio &amp; Vault</div>
           </div>
         </div>
@@ -652,7 +652,7 @@ export const App: React.FC = () => {
         <header className="mobile-topbar">
           <div className="topbar-title-group">
             <span className="mobile-only-brand">
-              <ClipvoLogo size={32} />
+              <SaveVeltLogo size={32} />
             </span>
             <h1 className="topbar-page-title">{pageTitles[activeTab]}</h1>
           </div>

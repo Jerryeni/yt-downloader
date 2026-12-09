@@ -1,18 +1,21 @@
-# Automatic Let's Encrypt HTTPS for Clipvo (Zero-buffer SSE + Live Video Streaming)
+# Automatic Let's Encrypt HTTPS for SaveVelt (Zero-buffer SSE + Live Video Streaming)
+www.savevelt.com {
+	redir https://savevelt.com{uri} permanent
+}
+
 {$DOMAIN::80} {
 	encode zstd gzip
 
-	# Security headers (allow YouTube embeds + media blobs cleanly)
 	header {
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		-Server
 	}
 
-	# Reverse proxy to Clipvo Node/Express container with flush_interval -1
+	# Reverse proxy to SaveVelt Node/Express container with flush_interval -1
 	# so SSE (/api/events), live video remuxing (/api/live-play), and ZIP streams
 	# deliver chunks immediately without buffering.
-	reverse_proxy clipvo:3000 {
+	reverse_proxy savevelt:3000 {
 		flush_interval -1
 		transport http {
 			read_timeout 0

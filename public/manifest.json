@@ -1,7 +1,7 @@
 {
-  "name": "Clipvo — Media Studio & Offline Vault",
-  "short_name": "Clipvo",
-  "description": "Save, trim, and stream 4K videos, movies, and 320kbps MP3/FLAC music offline across 1,000+ platforms.",
+  "name": "SaveVelt — 4K Video Downloader & Offline Vault",
+  "short_name": "SaveVelt",
+  "description": "Save 4K videos, extract 320kbps MP3 & FLAC audio, trim exact timestamp clips, and watch offline across 1,000+ platforms.",
   "start_url": "/app",
   "scope": "/",
   "display": "standalone",
@@ -11,10 +11,22 @@
   "categories": ["entertainment", "multimedia", "utilities"],
   "icons": [
     {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
       "src": "/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }

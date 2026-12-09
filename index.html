@@ -2,24 +2,73 @@
 <html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
-    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self' 'unsafe-inline' 'unsafe-eval' https: http: data: blob: capacitor:;"
     />
-    <title>Clipvo — Every Video. Every Track. Yours Offline.</title>
-    <!-- PWA & Mobile Native Meta -->
+
+    <!-- Primary SEO Meta (Dynamically tailored per route by Express server) -->
+    <!--SEO_META_START-->
+    <title>SaveVelt — 4K Video Downloader, 320k MP3 Converter &amp; Clip Trimmer</title>
+    <meta
+      name="description"
+      content="Save 4K videos, extract 320kbps MP3 &amp; FLAC audio, trim exact timestamp clips, and watch offline across YouTube, TikTok, Instagram, Facebook &amp; 1,000+ sites."
+    />
+    <meta
+      name="keywords"
+      content="SaveVelt, 4K video downloader, YouTube downloader, TikTok watermark free downloader, Instagram reels downloader, MP3 320kbps converter, online video clip trimmer, offline media vault"
+    />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="author" content="SaveVelt" />
+    <link rel="canonical" href="https://savevelt.com/" />
+
+    <!-- Open Graph / WhatsApp / Facebook / iMessage / Telegram / LinkedIn -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="SaveVelt" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:url" content="https://savevelt.com/" />
+    <meta property="og:title" content="SaveVelt — Every Video. Every Track. Yours Offline." />
+    <meta
+      property="og:description"
+      content="Save 4K video, 320kbps MP3 &amp; FLAC, trim exact clips, and play offline across YouTube, TikTok, Instagram &amp; 1,000+ platforms. Zero popups."
+    />
+    <meta property="og:image" content="https://savevelt.com/og-image.png" />
+    <meta property="og:image:secure_url" content="https://savevelt.com/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="SaveVelt — 4K Video Downloader, 320kbps MP3 Converter &amp; Exact Clip Trimmer" />
+
+    <!-- Twitter / X Large Preview Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="SaveVelt — Every Video. Every Track. Yours Offline." />
+    <meta
+      name="twitter:description"
+      content="Save 4K video, 320kbps MP3 &amp; FLAC, trim exact clips, and play offline across 1,000+ platforms. Zero popups."
+    />
+    <meta name="twitter:image" content="https://savevelt.com/og-image.png" />
+    <meta name="twitter:image:alt" content="SaveVelt Creator Studio and Offline Vault" />
+    <!--SEO_META_END-->
+
+    <!-- Optional Google Verification / GA4 / AdSense (auto-injected from .env) -->
+    <!--SEO_INTEGRATIONS-->
+
+    <!-- PWA & Mobile Native Icons (Real PNGs for iOS, Android & Google Favicon) -->
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="apple-touch-icon" href="/icon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Clipvo" />
+    <meta name="apple-mobile-web-app-title" content="SaveVelt" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="theme-color" content="#050507" />
+
+    <!-- Structured Data (JSON-LD Organization + WebApplication + FAQ + HowTo) -->
+    <!--SEO_JSONLD-->
+
     <!-- Editorial Display & UI Typography: Bricolage Grotesque + Instrument Sans + JetBrains Mono -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -29,7 +78,7 @@
     />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><!--SEO_SSR_FALLBACK--></div>
     <script type="module" src="/src/renderer/src/main.tsx"></script>
   </body>
 </html>

@@ -1,15 +1,18 @@
-# Production Dockerfile for Clipvo (Web PWA + Mobile API + yt-dlp + FFmpeg)
+# Production Dockerfile for SaveVelt (Web PWA + Mobile API + yt-dlp + PO-Token plugin + FFmpeg)
 # Optimized for Contabo VPS / Docker Compose deployment.
 FROM node:20-slim
 
-# Install Python 3 (3.11+), ffmpeg + ffprobe, curl, and latest official yt-dlp binary
+# Install Python 3 + venv, ffmpeg + ffprobe, curl, and yt-dlp + bgutil PO-Token plugin
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
+    python3-venv \
+    python3-pip \
     ffmpeg \
     curl \
     ca-certificates \
-  && curl -fL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
-  && chmod a+rx /usr/local/bin/yt-dlp \
+  && python3 -m venv /opt/ytdlp-venv \
+  && /opt/ytdlp-venv/bin/pip install --no-cache-dir -U yt-dlp bgutil-ytdlp-pot-provider \
+  && ln -sf /opt/ytdlp-venv/bin/yt-dlp /usr/local/bin/yt-dlp \
   && apt-get clean \
   && rm -rf /var/lib/apt/lists/*
 

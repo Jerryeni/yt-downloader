@@ -1,6 +1,6 @@
-# Clipvo Mobile (Capacitor APK / iOS) & Cloud Deployment Guide
+# SaveVelt Mobile (Capacitor APK / iOS) & Cloud Deployment Guide
 
-Clipvo runs from **one single codebase** across:
+SaveVelt runs from **one single codebase** across:
 1. **Hosted Mobile Web App / PWA** (iOS Safari + Android Chrome "Add to Home Screen")
 2. **Native Android APK** (Capacitor + Android Studio)
 3. **Native iOS App** (Capacitor + Xcode)
@@ -33,8 +33,8 @@ The included [`Dockerfile`](./Dockerfile) pre-installs **Node 20 + Python 3 + yt
 
 Deploy directly on **Railway**, **Render**, **Fly.io**, **Coolify**, or any VPS:
 ```bash
-docker build -t clipvo .
-docker run -p 3000:3000 -e MAX_CONCURRENT_JOBS=4 -e JOB_TTL_MINUTES=45 clipvo
+docker build -t savevelt .
+docker run -p 3000:3000 -e MAX_CONCURRENT_JOBS=4 -e JOB_TTL_MINUTES=45 savevelt
 ```
 
 ### Recommended Environment Variables for Production

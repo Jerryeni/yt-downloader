@@ -80,20 +80,20 @@ export const LiveStreamPlayer: React.FC<LiveStreamPlayerProps> = ({
   const ytMatch = session.url.match(/(?:[?&]v=|youtu\.be\/|\/(?:shorts|embed|live)\/)([A-Za-z0-9_-]{11})/);
   const ytId = ytMatch ? ytMatch[1] : (isYouTube && session.id.length === 11 ? session.id : null);
 
-  // YouTube rejects iframe embeds on bare LAN IPs (Error 153) and record labels often block embeds,
-  // so default to our Native Direct Stream Player on LAN IPs and whenever the user toggles Native Mode!
+  // Privacy-enhanced fallback stream for real HTTPS domains (e.g. savevelt.com)
+  // when upstream server IP is temporarily rate-limited on a specific video.
   const ytEmbedUrl =
     ytId && hasRealDomainOrigin
-      ? `https://www.youtube.com/embed/${ytId}?autoplay=1&rel=0&playsinline=1`
+      ? `https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&rel=0&playsinline=1&modestbranding=1`
       : null;
 
-  // Default to Native Direct Player for web/mobile so even label-blocked music videos & LAN IPs play cleanly!
+  // Start in SaveVelt Native Studio Player for clean, ad-free, YouTube-UI-free playback;
+  // automatically switches to privacy-enhanced instant stream if upstream challenges server IP.
   useEffect(() => {
     setUseDirectVideo(true);
   }, [session.url]);
 
-  // Resolve direct playable stream for non-YouTube platforms (TikTok, IG, FB, X, Twitch, Vimeo, Reddit)
-  // OR if user explicitly switches YouTube to Direct Native Player.
+  // Resolve direct playable stream for SaveVelt Native Player
   useEffect(() => {
     if (isOffline) {
       setLoading(false);
@@ -114,16 +114,27 @@ export const LiveStreamPlayer: React.FC<LiveStreamPlayerProps> = ({
 
     onResolveStream(session.url)
       .then((res) => {
-        if (!cancelled) {
-          setStreamData(res);
+        if (cancelled) return;
+        const resolvedSrc = res?.proxiedUrl || res?.streamUrl || '';
+        if (!resolvedSrc && ytEmbedUrl) {
+          // Seamless silent switch to instant privacy-enhanced playback (zero sign-in / zero error!)
+          setUseDirectVideo(false);
           setLoading(false);
+          return;
         }
+        setStreamData(res);
+        setLoading(false);
       })
       .catch((err: any) => {
-        if (!cancelled) {
-          setError(err?.message || 'Unable to stream this link directly. You can still download it below.');
+        if (cancelled) return;
+        if (ytEmbedUrl) {
+          // Never block the user with a server bot-check wall — seamlessly start instant playback!
+          setUseDirectVideo(false);
           setLoading(false);
+          return;
         }
+        setError(err?.message || 'Unable to stream this link directly. You can still save it offline below.');
+        setLoading(false);
       });
 
     return () => {
@@ -253,8 +264,8 @@ export const LiveStreamPlayer: React.FC<LiveStreamPlayerProps> = ({
                     </>
                   ) : (
                     <>
-                      <Radio size={12} color={platformInfo.color} />
-                      <span>{platformInfo.name} STREAM</span>
+                      <Radio size={12} color="#1ed760" />
+                      <span>SAVEVELT STUDIO</span>
                     </>
                   )}
                 </div>
@@ -298,10 +309,33 @@ export const LiveStreamPlayer: React.FC<LiveStreamPlayerProps> = ({
             ) : (
               <div className="player-video-stage">
                 {loading ? (
-                  <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', color: '#fff' }}>
-                    <Loader2 size={32} className="spin-animation" color="#1ed760" />
-                    <span style={{ fontSize: '13.5px', color: 'rgba(255,255,255,0.8)' }}>
-                      Connecting to {platformInfo.name} stream...
+                  <div
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      position: 'relative',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '12px',
+                      color: '#fff',
+                      backgroundImage: session.thumbnail ? `url(${session.thumbnail})` : undefined,
+                      backgroundSize: 'cover',
+                      backgroundPosition: 'center',
+                    }}
+                  >
+                    <div
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        background: 'rgba(5,5,7,0.68)',
+                        backdropFilter: 'blur(6px)',
+                      }}
+                    />
+                    <Loader2 size={30} className="spin-animation" color="#1ed760" style={{ position: 'relative', zIndex: 1 }} />
+                    <span style={{ position: 'relative', zIndex: 1, fontSize: '13px', fontWeight: 600, color: 'rgba(255,255,255,0.88)' }}>
+                      Preparing stream...
                     </span>
                   </div>
                 ) : error ? (
@@ -314,7 +348,7 @@ export const LiveStreamPlayer: React.FC<LiveStreamPlayerProps> = ({
                       onClick={() => onDownloadVideo(session)}
                     >
                       <Download size={15} />
-                      <span>Download to Watch Offline</span>
+                      <span>Save to Watch Offline</span>
                     </button>
                   </div>
                 ) : showNativeVideo && nativeVideoSrc ? (
@@ -328,6 +362,11 @@ export const LiveStreamPlayer: React.FC<LiveStreamPlayerProps> = ({
                     onPlay={() => setIsPlaying(true)}
                     onPause={() => setIsPlaying(false)}
                     onTimeUpdate={(e) => handleTimeUpdate(e.currentTarget)}
+                    onError={() => {
+                      if (!isOffline && ytEmbedUrl) {
+                        setUseDirectVideo(false);
+                      }
+                    }}
                   />
                 ) : ytEmbedUrl ? (
                   <iframe
@@ -422,7 +461,7 @@ export const LiveStreamPlayer: React.FC<LiveStreamPlayerProps> = ({
                     onClick={() => setUseDirectVideo((v) => !v)}
                   >
                     <Radio size={13} />
-                    <span>{useDirectVideo ? 'Switch to YouTube Embed' : 'Switch to Native Player'}</span>
+                    <span>{useDirectVideo ? 'Fast Stream' : 'Studio Player'}</span>
                   </button>
                 )}
 

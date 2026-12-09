@@ -67,7 +67,7 @@ export const DownloadsHub: React.FC<DownloadsHubProps> = ({
     if (parsedUrls.length === 0) return;
     triggerHaptic('success');
     const batchId = `batch-${Date.now()}`;
-    const batchTitle = `Clipvo Batch ${new Date().toLocaleDateString()}`;
+    const batchTitle = `SaveVelt Batch ${new Date().toLocaleDateString()}`;
 
     const requests: DownloadRequest[] = parsedUrls.map((url, idx) => {
       const plat = detectPlatform(url);
